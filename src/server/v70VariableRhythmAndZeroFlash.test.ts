@@ -327,10 +327,10 @@ test('v7.0 DEFAULT_V70_HEMOSTASIS_300S_BUNDLE enforces 36-shot 4-gear variable r
   assert.ok(directorPrompt.includes('rapid_impact') && directorPrompt.includes('deep_long_take'));
   assert.ok(directorPrompt.includes('transitionToNext'));
 
-  // Verify Chrome Extension v7.0.1 embeds DEFAULT_V70_HEMOSTASIS_300S_BUNDLE and auto-migrates v6.8/v6.9 savedProject
+  // Verify Chrome Extension v7.0.2 embeds DEFAULT_V70_HEMOSTASIS_300S_BUNDLE and auto-migrates v6.8/v6.9 savedProject
   const extFiles = buildUniversalChromeExtensionFiles(proj);
   const sidepanelJs = extFiles.find((f) => f.path === 'sidepanel.js')!.content;
-  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.1';"));
+  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.2';"));
   assert.ok(sidepanelJs.includes('proj-hemostasis-v70-variablerhythm-300s'));
   assert.ok(sidepanelJs.includes("res.savedProject.projectId === 'proj-human-immune-v68-purescience-compare-20s'"));
 
@@ -381,7 +381,7 @@ test('v7.0 DEFAULT_V70_HEMOSTASIS_300S_BUNDLE enforces 36-shot 4-gear variable r
   }
 });
 
-test('v7.0.1 36-shot 9-row virtual-scroll harvest maps all 36 shots 1:1 and prevents partial top-only scans from scrambling Shot #17 into Shot #1', () => {
+test('v7.0.2 36-shot 9-row virtual-scroll harvest maps all 36 shots 1:1 and prevents partial top-only scans from scrambling Shot #17 into Shot #1', () => {
   const proj = DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
   // Simulate 36 Google Flow cards arranged 4 per row across 9 rows (index 0 = Shot #36 at top-left; index 35 = Shot #1 at bottom-right)
   const full36Canvas = Array.from({ length: 36 }, (_, gridIdx) => {
@@ -431,13 +431,16 @@ test('v7.0.1 36-shot 9-row virtual-scroll harvest maps all 36 shots 1:1 and prev
   assert.equal(alignPlans[16].hasRealVideo, true, 'Bound Shot #17 must match its exact video');
   assert.equal(alignPlans[35].hasRealVideo, true, 'Bound Shot #36 must match its exact video');
 
-  // Verify extension content.js & background.js contain v7.0.1 Shadow-DOM + Wheel + Overlap-Anchor Harvester
+  // Verify extension content.js & background.js contain v7.0.2 Shadow-DOM + Wheel + Overlap-Anchor Harvester
   const extFiles = buildUniversalChromeExtensionFiles(proj);
   const contentJs = extFiles.find((f) => f.path === 'content.js')!.content;
   const bgJs = extFiles.find((f) => f.path === 'background.js')!.content;
   assert.ok(contentJs.includes('canElementActuallyScroll'));
   assert.ok(contentJs.includes('extractAnyCardPosterNorm'));
   assert.ok(contentJs.includes('virtualGlobalOffset'));
+  assert.ok(contentJs.includes('snapshotLiveCardElementTops'));
+  assert.ok(contentJs.includes('measureLiveCardElementShiftDy'));
+  assert.ok(contentJs.includes('computeSafeUnoccludedCardHoverPoint'));
   assert.ok(contentJs.includes('CDP_MOUSE_WHEEL'));
   assert.ok(bgJs.includes("if (msg.type === 'CDP_MOUSE_WHEEL')"));
   assert.ok(bgJs.includes('forceReharvestAll: msg.forceReharvestAll !== false'));
