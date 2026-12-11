@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -30,7 +31,7 @@ test('buildUniversalChromeExtensionZip builds valid v4.1.0 Manifest V3 archive w
   const manifestFile = files.find((f) => f.path === 'manifest.json')!;
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '7.0.2');
+  assert.equal(manifest.version, FLOW_STUDIO_VERSION);
   assert.ok(manifest.permissions.includes('downloads'));
   assert.ok(manifest.permissions.includes('sidePanel'));
   assert.ok(manifest.permissions.includes('scripting'));
@@ -60,7 +61,7 @@ test('buildUniversalChromeExtensionZip builds valid v4.1.0 Manifest V3 archive w
   assert.ok(backgroundJs.includes('reopenCandidates'));
 
   const sidepanelHtml = files.find((f) => f.path === 'sidepanel.html')!.content;
-  assert.ok(sidepanelHtml.includes('v7.0.2 Gemini×Win11无痕防漏枢纽'));
+  assert.ok(sidepanelHtml.includes(`v${FLOW_STUDIO_VERSION} Gemini×Win11无痕防漏枢纽`));
   assert.ok(sidepanelHtml.includes('id="sp-ver-badge"'));
   assert.ok(sidepanelHtml.includes('btn-report-gemini'));
   assert.ok(sidepanelHtml.includes('btn-auto-harvest-studio'));
@@ -83,8 +84,8 @@ test('buildUniversalChromeExtensionZip builds valid v4.1.0 Manifest V3 archive w
   assert.ok(sidepanelHtml.includes('flight-log-list'));
 
   const sidepanelJs = files.find((f) => f.path === 'sidepanel.js')!.content;
-  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.2';"));
-  assert.ok(sidepanelJs.includes("const EXPECTED_AGENT_VER = '7.0.2';"));
+  assert.ok(sidepanelJs.includes(`const SIDEPANEL_VER = '${FLOW_STUDIO_VERSION}';`));
+  assert.ok(sidepanelJs.includes(`const EXPECTED_AGENT_VER = '${FLOW_STUDIO_VERSION}';`));
   assert.ok(sidepanelJs.includes('formatIdleFullPipelineLabel'));
   assert.ok(sidepanelJs.includes('FLOW_ANTIBOT_THROTTLE'));
   assert.ok(sidepanelJs.includes('findSuspectFastSkippedShotIndices'));
@@ -124,7 +125,7 @@ test('buildUniversalChromeExtensionZip builds valid v4.1.0 Manifest V3 archive w
   assert.ok(!sidepanelJs.includes('cursor = Math.max(0, Math.min(cursor, Math.max(0, list.length - 1)));'));
 
   const contentJs = files.find((f) => f.path === 'content.js')!.content;
-  assert.ok(contentJs.includes("const AGENT_VER = '7.0.2';"));
+  assert.ok(contentJs.includes(`const AGENT_VER = '${FLOW_STUDIO_VERSION}';`));
   assert.ok(contentJs.includes('isStealthFlowHost'));
   assert.ok(contentJs.includes('failedGenCardCount'));
   assert.ok(contentJs.includes('wokenCardElements'));

@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -144,7 +145,7 @@ test('v6.8 presets, guardrails, director prompt compiler, and Chrome extension e
 
   const extFiles = buildUniversalChromeExtensionFiles(DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project);
   const sidepanelJs = extFiles.find((f) => f.path === 'sidepanel.js')!.content;
-  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.2';"));
+  assert.ok(sidepanelJs.includes(`const SIDEPANEL_VER = '${FLOW_STUDIO_VERSION}';`));
   assert.ok(sidepanelJs.includes("res.savedProject.projectId === 'proj-human-immune-v65-scientific-noing-20s'"));
   assert.ok(sidepanelJs.includes('proj-human-immune-v68-purescience-compare-20s'));
 });

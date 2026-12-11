@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Flow Studio v6.9.0 - Win11 Local Synthesis Hub (127.0.0.1:3000)
+title Flow Studio - Win11 Local Synthesis Hub (127.0.0.1:3000)
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

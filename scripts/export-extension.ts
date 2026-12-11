@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_V70_HEMOSTASIS_300S_BUNDLE } from '../src/data/demoProjects';
 import { buildUniversalChromeExtensionFiles } from '../src/engine/universalExtensionBuilder';
+import { FLOW_STUDIO_VERSION } from '../src/version';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,4 +27,4 @@ for (const file of files) {
   fs.writeFileSync(fullPath, file.content, 'utf8');
 }
 
-console.log(`[Flow Studio v7.0.2] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);
+console.log(`[Flow Studio v${FLOW_STUDIO_VERSION}] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);

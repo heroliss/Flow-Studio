@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Flow Studio v6.9.0 - Win11 Setup and FFmpeg GPU Check
+title Flow Studio - Win11 Setup and FFmpeg GPU Check
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

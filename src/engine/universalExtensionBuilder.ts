@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import { FlowProject } from '../types/studio';
 import { cleanPromptForFlowInput } from './localAutopilotGenerator';
 import { CustomPlatformCalibration } from './domSnapshotAnalyzer';
@@ -33,7 +34,7 @@ export const UNIVERSAL_PLATFORM_PROFILES: VideoPlatformProfile[] = [
     defaultInputHint: '底部「+ 您希望创作什么？」输入框',
     defaultSubmitHint: '最右侧「→」圆形发送箭头',
     workflowTip:
-      'v6.3 以声定画全自动枢纽版：支持20+镜虚拟滚动实时唤醒防漏收 + 逐镜拉流前重签防403 + 零残留音轨自动入仓 + Win11本地FFmpeg硬件压片。',
+      `v${FLOW_STUDIO_VERSION} 以声定画全自动枢纽版：支持36+镜虚拟滚动实时唤醒防漏收 + 逐镜拉流前重签防403 + 零残留音轨自动入仓 + Win11本地FFmpeg硬件压片。`,
   },
   {
     id: 'jimeng',
@@ -255,8 +256,8 @@ export function buildUniversalChromeExtensionFiles(
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v7.0.2)',
-      version: '7.0.2',
+      name: `Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v${FLOW_STUDIO_VERSION})`,
+      version: FLOW_STUDIO_VERSION,
       description:
         '打通 Gemini 聊天框一键接单、Win11 本地 FFmpeg 中枢同步、Google Flow 全自动挂图续镜、防403实时续签收片与状态双向回传闭环',
       permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'tabs', 'debugger', 'downloads'],
@@ -268,7 +269,7 @@ export function buildUniversalChromeExtensionFiles(
         default_path: 'sidepanel.html',
       },
       action: {
-        default_title: '打开 Flow Studio v6.8 全链路自动制片与防403收片侧边栏',
+        default_title: `打开 Flow Studio v${FLOW_STUDIO_VERSION} 全链路自动制片与防403收片侧边栏`,
       },
       content_scripts: [
         {
@@ -928,14 +929,14 @@ async function findOrPrepareFlowStudioWorkbench(preferredTarget, scanOpts) {
     }
   }
 
-  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.2.1:3000) 或最近保存 URL 并在后台自动唤醒！
+  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.0.1:3000) 或最近保存 URL 并在后台自动唤醒！
   const saved = await new Promise((r) => chrome.storage.local.get(['lastStudioWorkbenchUrlV40'], (res) => r(res && res.lastStudioWorkbenchUrlV40)));
   const reopenCandidates = [];
   if (!fastOnly) {
     try {
-      const hubProbe = await withHardTimeout(fetch('http://127.0.2.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
+      const hubProbe = await withHardTimeout(fetch('http://127.0.0.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
       if (hubProbe && hubProbe.ok) {
-        reopenCandidates.push('http://127.0.2.1:3000');
+        reopenCandidates.push('http://127.0.0.1:3000');
       }
     } catch (_e) {}
   }
@@ -1379,7 +1380,7 @@ async function ingestCompletedDownloadItemToHub(item) {
   );
   const ea = (st && st.expectedAudioAssets) || {};
 
-  const hubCandidates = ['http://127.0.2.1:3000', 'http://localhost:3000'];
+  const hubCandidates = ['http://127.0.0.1:3000', 'http://localhost:3000'];
   for (const base of hubCandidates) {
     try {
       const resp = await fetch(base + '/api/hub/ingest-downloaded-audio', {
@@ -1489,7 +1490,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '7.0.2' });
+    sendResponse({ ok: true, version: '${FLOW_STUDIO_VERSION}' });
     return true;
   }
 
@@ -1535,7 +1536,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '7.0.2',
+        version: '${FLOW_STUDIO_VERSION}',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1671,12 +1672,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
-        const hubUrl = String(msg.hubUrl || 'http://127.0.2.1:3000').replace(/\\/+$/, '');
+        const hubUrl = String(msg.hubUrl || 'http://127.0.0.1:3000').replace(/\\/+$/, '');
         let hubSynced = false;
         let hubError = '';
         const candidateHubUrls = [hubUrl];
-        if (hubUrl.includes('127.0.2.1')) {
-          candidateHubUrls.push(hubUrl.replace('127.0.2.1', 'localhost'));
+        if (hubUrl.includes('127.0.0.1')) {
+          candidateHubUrls.push(hubUrl.replace('127.0.0.1', 'localhost'));
         }
         for (const candidateBase of candidateHubUrls) {
           try {
@@ -1705,7 +1706,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
           } catch (e) {
             hubError = (e && e.name === 'AbortError')
-              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.2.1 的拦截）'
+              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.0.1 的拦截）'
               : ((e && e.message) || '本地中枢未启动');
           }
         }
@@ -2031,7 +2032,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const contentJs = `// Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '7.0.2';
+  const AGENT_VER = '${FLOW_STUDIO_VERSION}';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -2314,7 +2315,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           btnLaunch.disabled = true;
           btnSyncOnly.disabled = true;
           subLine.style.color = '#FDE68A';
-          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.2.1:3000) 与插件队列...';
+          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.0.1:3000) 与插件队列...';
 
           let done = false;
           const uiWatchdog = setTimeout(() => {
@@ -2323,7 +2324,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             btnLaunch.disabled = false;
             btnSyncOnly.disabled = false;
             subLine.style.color = '#6EE7B7';
-            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.2.1:3000 查看）';
+            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.0.1:3000 查看）';
           }, 5500);
 
           try {
@@ -7157,7 +7158,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>Flow Studio 全链路自动制片侧边栏 v7.0.2</title>
+  <title>Flow Studio 全链路自动制片侧边栏 v${FLOW_STUDIO_VERSION}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -7422,7 +7423,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   <div>
     <h1>
       <span>Flow Studio · 全链路自动制片台</span>
-      <span class="ver" id="sp-ver-badge">v7.0.2 Gemini×Win11无痕防漏枢纽</span>
+      <span class="ver" id="sp-ver-badge">v${FLOW_STUDIO_VERSION} Gemini×Win11无痕防漏枢纽</span>
     </h1>
   </div>
 
@@ -7653,8 +7654,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 </html>
 `;
 
-  const sidepanelJs = `const SIDEPANEL_VER = '7.0.2';
-const EXPECTED_AGENT_VER = '7.0.2';
+  const sidepanelJs = `const SIDEPANEL_VER = '${FLOW_STUDIO_VERSION}';
+const EXPECTED_AGENT_VER = '${FLOW_STUDIO_VERSION}';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = ${JSON.stringify(defaultProjectPayload, null, 2)};
@@ -10504,7 +10505,7 @@ document.getElementById('btn-run-single').onclick = async () => {
 `;
 
   const readmeTxt = `====================================================================
- Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v7.0.2
+ Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v${FLOW_STUDIO_VERSION}
 ====================================================================
 
 核心能力与 v6.3 全链路加固亮点：

@@ -22,6 +22,9 @@ import {
   cancelFfmpegRenderJob,
   getFfmpegRenderJobStatus,
   renderMasterMp4WithLocalFfmpeg,
+  listHarvestedClipsFromDiskCache,
+  resolveHarvestedClipDiskPath,
+  saveHarvestedClipToDiskCache,
   saveTempUploadedBuffer,
   scanRecentDownloadsMedia,
   startFfmpegMasterRenderJob,
@@ -31,6 +34,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const APP_VERSION: string = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')) as { version?: string };
+    return String(pkg.version || '7.0.3');
+  } catch {
+    return '7.0.3';
+  }
+})();
 const DISK_CACHE_DIR = path.join(os.tmpdir(), 'flow-studio-tts-cache-v3');
 
 try {
@@ -521,6 +532,49 @@ async function startServer(): Promise<void> {
     }
   );
 
+  // v7.0.3 本地分镜原片持久仓（收片或合成时自动落盘至 output/_harvested_clips/<projectId>/，刷新网页或重启服务后秒级恢复全部已收视频，无需重跑或重收）
+  app.post(
+    '/api/hub/harvest-cache/save',
+    express.raw({ type: '*/*', limit: '256mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from([]);
+        if (buf.byteLength < 16) {
+          res.status(400).json({ ok: false, error: '分镜视频数据为空' });
+          return;
+        }
+        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+        const targetId = typeof req.query.targetId === 'string' ? req.query.targetId.trim() : '';
+        const fileName = typeof req.query.fileName === 'string' ? req.query.fileName.trim() : '';
+        const topologyRaw = typeof req.query.topology === 'string' ? req.query.topology.trim() : 'per_shot';
+        const topology = (
+          topologyRaw === 'per_act' || topologyRaw === 'full_single' ? topologyRaw : 'per_shot'
+        ) as 'per_act' | 'per_shot' | 'full_single';
+        const durationSec = Number(req.query.durationSec) || 8;
+        const width = Number(req.query.width) || 720;
+        const height = Number(req.query.height) || 1280;
+        if (!projectId || !targetId) {
+          res.status(400).json({ ok: false, error: '缺少 projectId 或 targetId' });
+          return;
+        }
+        const saved = saveHarvestedClipToDiskCache(__dirname, {
+          projectId,
+          assignedTargetId: targetId,
+          fileName,
+          topology,
+          naturalDurationSec: durationSec,
+          width,
+          height,
+          buffer: buf,
+        });
+        res.status(200).json({ ok: true, entry: saved });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '写入分镜持久仓失败';
+        res.status(500).json({ ok: false, error: msg });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '64mb' }));
 
   // Ensure auto_audio/ hot-folder exists and sweep stale >45m temp render buffers on boot
@@ -534,7 +588,7 @@ async function startServer(): Promise<void> {
     const recentDownloadsMedia = scanRecentDownloadsMedia(20, __dirname);
     res.status(200).json({
       ok: true,
-      hubVersion: '6.9.0',
+      hubVersion: APP_VERSION,
       platform: process.platform,
       ffmpeg,
       outputRootDir: getHubOutputRootDir(__dirname),
@@ -545,6 +599,29 @@ async function startServer(): Promise<void> {
       latestBlueprintSource: hubBlueprintState.source,
       recentDownloadsMedia,
     });
+  });
+
+
+  // v7.0.3 查询与读取本地已持久化的分镜原片（支持刷新页面/重启服务后仅调音量极速重新合成）
+  app.get('/api/hub/harvest-cache/list', (req: Request, res: Response) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+    const manifest = listHarvestedClipsFromDiskCache(__dirname, projectId);
+    res.status(200).json({
+      ok: true,
+      hasCache: Boolean(manifest && manifest.clips.length > 0),
+      manifest,
+    });
+  });
+
+  app.get('/api/hub/harvest-cache/file', (req: Request, res: Response) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+    const storedFile = typeof req.query.file === 'string' ? req.query.file.trim() : '';
+    const foundPath = resolveHarvestedClipDiskPath(__dirname, projectId, storedFile);
+    if (!foundPath) {
+      res.status(404).json({ ok: false, error: '未找到已缓存的分镜视频文件' });
+      return;
+    }
+    res.sendFile(foundPath);
   });
 
   // 接收来自 Gemini 聊天页面（通过 v5.0 浏览器扩展一键接单推送）的全案制片蓝图 JSON
@@ -1149,16 +1226,16 @@ async function startServer(): Promise<void> {
   }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Flow Studio v6.9.0 Server] Running on http://127.0.0.1:${PORT}`);
+    console.log(`[Flow Studio v${APP_VERSION} Server] Running on http://127.0.0.1:${PORT}`);
   });
   httpServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(
-        `[Flow Studio v6.9.0] 端口 ${PORT} 已被另一个实例占用。若旧版服务已在运行，可直接访问 http://127.0.0.1:${PORT}，或使用 2_启动_FlowStudio本地全自动中枢.bat 自动热切换。`
+        `[Flow Studio v${APP_VERSION}] 端口 ${PORT} 已被另一个实例占用。若旧版服务已在运行，可直接访问 http://127.0.0.1:${PORT}，或使用 2_启动_FlowStudio本地全自动中枢.bat 自动热切换。`
       );
       process.exit(0);
     }
-    console.error('[Flow Studio v6.9.0] Server listen error:', err);
+    console.error(`[Flow Studio v${APP_VERSION}] Server listen error:`, err);
     process.exit(1);
   });
 }

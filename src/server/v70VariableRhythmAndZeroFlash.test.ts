@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +17,10 @@ import { planChronologicalHarvestSelection } from '../engine/autoHarvestPlanner'
 import { buildUniversalChromeExtensionFiles } from '../engine/universalExtensionBuilder';
 import {
   getFfmpegRenderJobStatus,
+  listHarvestedClipsFromDiskCache,
   matchProjectAudioFiles,
+  resolveHarvestedClipDiskPath,
+  saveHarvestedClipToDiskCache,
   saveTempUploadedBuffer,
   startFfmpegMasterRenderJob,
 } from './win11FfmpegHub';
@@ -330,7 +334,7 @@ test('v7.0 DEFAULT_V70_HEMOSTASIS_300S_BUNDLE enforces 36-shot 4-gear variable r
   // Verify Chrome Extension v7.0.2 embeds DEFAULT_V70_HEMOSTASIS_300S_BUNDLE and auto-migrates v6.8/v6.9 savedProject
   const extFiles = buildUniversalChromeExtensionFiles(proj);
   const sidepanelJs = extFiles.find((f) => f.path === 'sidepanel.js')!.content;
-  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.2';"));
+  assert.ok(sidepanelJs.includes(`const SIDEPANEL_VER = '${FLOW_STUDIO_VERSION}';`));
   assert.ok(sidepanelJs.includes('proj-hemostasis-v70-variablerhythm-300s'));
   assert.ok(sidepanelJs.includes("res.savedProject.projectId === 'proj-human-immune-v68-purescience-compare-20s'"));
 
@@ -444,4 +448,109 @@ test('v7.0.2 36-shot 9-row virtual-scroll harvest maps all 36 shots 1:1 and prev
   assert.ok(contentJs.includes('CDP_MOUSE_WHEEL'));
   assert.ok(bgJs.includes("if (msg.type === 'CDP_MOUSE_WHEEL')"));
   assert.ok(bgJs.includes('forceReharvestAll: msg.forceReharvestAll !== false'));
+});
+
+
+test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & persistent local harvested-clip disk cache for instant volume re-synthesis', () => {
+  const repoRoot = path.resolve(__dirname, '../..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+    version: string;
+  };
+  assert.equal(pkg.version, '7.0.3');
+  assert.equal(FLOW_STUDIO_VERSION, pkg.version);
+
+  // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
+  const startScript = fs.readFileSync(path.join(repoRoot, 'scripts/win11-start.mjs'), 'utf8');
+  assert.ok(startScript.includes('http://127.0.0.1:${PORT}'), 'win11-start must bind 127.0.0.1');
+  assert.ok(!startScript.includes('127.0.2.1'), 'win11-start must not contain 127.0.2.1');
+
+  const serverSrc = fs.readFileSync(path.join(repoRoot, 'server.ts'), 'utf8');
+  assert.ok(!serverSrc.includes('6.9.0'), 'server.ts must not contain hardcoded 6.9.0');
+  assert.ok(serverSrc.includes('hubVersion: APP_VERSION'), 'server.ts must expose dynamic APP_VERSION');
+
+  const topHeaderSrc = fs.readFileSync(path.join(repoRoot, 'src/components/TopHeader.tsx'), 'utf8');
+  assert.ok(!topHeaderSrc.includes('>v6.8<'), 'TopHeader must not hardcode v6.8');
+  assert.ok(topHeaderSrc.includes('v{FLOW_STUDIO_VERSION}'), 'TopHeader must render dynamic FLOW_STUDIO_VERSION');
+
+  for (const batName of [
+    '1_首次安装环境与FFmpeg自检.bat',
+    '2_启动_FlowStudio本地全自动中枢.bat',
+    '4_初始化Git并推送到GitHub.bat',
+    '5_一键应用Git升级补丁.bat',
+  ]) {
+    const batRaw = fs.readFileSync(path.join(repoRoot, batName));
+    const batStr = batRaw.toString('utf8');
+    assert.ok(!batStr.includes('v6.9.0'), `${batName} must not carry stale v6.9.0 window title`);
+    assert.ok(batRaw.every((b) => b < 128), `${batName} must stay pure 7-bit ASCII`);
+  }
+
+  const extFiles = buildUniversalChromeExtensionFiles(DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project);
+  for (const f of extFiles) {
+    assert.ok(!f.content.includes('127.0.2.1'), `Extension file ${f.path} must not contain 127.0.2.1`);
+  }
+  const mf = JSON.parse(extFiles.find((f) => f.path === 'manifest.json')!.content) as {
+    version: string;
+    name: string;
+    action: { default_title: string };
+  };
+  assert.equal(mf.version, FLOW_STUDIO_VERSION);
+  assert.ok(mf.name.includes(`v${FLOW_STUDIO_VERSION}`));
+  assert.ok(mf.action.default_title.includes(`v${FLOW_STUDIO_VERSION}`));
+
+  // 2. Verify persistent local harvested-clip disk cache round-trip & path-traversal protection
+  const tmpProjectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-v703-harvest-cache-'));
+  try {
+    const fakeMp4A = Buffer.alloc(128, 0x41);
+    const fakeMp4B = Buffer.alloc(256, 0x42);
+    saveHarvestedClipToDiskCache(tmpProjectRoot, {
+      projectId: 'proj-v70-hemostasis-300s-9x16',
+      assignedTargetId: 'shot-01',
+      fileName: 'Shot_01_Rupture.mp4',
+      topology: 'per_shot',
+      naturalDurationSec: 8,
+      width: 720,
+      height: 1280,
+      buffer: fakeMp4A,
+    });
+    saveHarvestedClipToDiskCache(tmpProjectRoot, {
+      projectId: 'proj-v70-hemostasis-300s-9x16',
+      assignedTargetId: 'shot-36',
+      fileName: 'Shot_36_Finale.mp4',
+      topology: 'per_shot',
+      naturalDurationSec: 8,
+      width: 720,
+      height: 1280,
+      buffer: fakeMp4B,
+    });
+
+    const manifest = listHarvestedClipsFromDiskCache(
+      tmpProjectRoot,
+      'proj-v70-hemostasis-300s-9x16'
+    );
+    assert.ok(manifest, 'Expected saved harvest cache manifest');
+    assert.equal(manifest!.topology, 'per_shot');
+    assert.equal(manifest!.clips.length, 2);
+    assert.equal(manifest!.clips[0].assignedTargetId, 'shot-01');
+    assert.equal(manifest!.clips[1].assignedTargetId, 'shot-36');
+
+    const resolved01 = resolveHarvestedClipDiskPath(
+      tmpProjectRoot,
+      'proj-v70-hemostasis-300s-9x16',
+      manifest!.clips[0].storedFile
+    );
+    assert.ok(resolved01 && fs.existsSync(resolved01));
+    assert.equal(fs.readFileSync(resolved01!).byteLength, 128);
+
+    // Reject path traversal or reading manifest.json via clip endpoint
+    assert.equal(
+      resolveHarvestedClipDiskPath(tmpProjectRoot, 'proj-v70-hemostasis-300s-9x16', '../evil.mp4'),
+      null
+    );
+    assert.equal(
+      resolveHarvestedClipDiskPath(tmpProjectRoot, 'proj-v70-hemostasis-300s-9x16', 'manifest.json'),
+      null
+    );
+  } finally {
+    fs.rmSync(tmpProjectRoot, { recursive: true, force: true });
+  }
 });

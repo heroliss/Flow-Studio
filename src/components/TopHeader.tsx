@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import React, { useState } from 'react';
 import { FolderOpen, Download, MessageSquareShare, RefreshCw, Cpu, Music } from 'lucide-react';
 import { Win11HubStatus, WorkspaceTab } from '../types/studio';
@@ -66,7 +67,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           }}
           className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
         >
-          Flow Studio <span className="text-xs font-mono text-emerald-400">v6.8</span>
+          Flow Studio <span className="text-xs font-mono text-emerald-400">v{FLOW_STUDIO_VERSION}</span>
         </a>
 
         {win11HubStatus?.online && (

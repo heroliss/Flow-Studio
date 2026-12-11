@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Flow Studio v6.9.0 - One-Click Git Patch Upgrade and Pull
+title Flow Studio - One-Click Git Patch Upgrade and Pull
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import React, { useState, useMemo } from 'react';
 import {
   Check,
@@ -233,8 +234,8 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = xrayDiagnosis?.valid
-      ? `FlowStudio_通用可视化Chrome侧边栏插件_v6.8_${xrayDiagnosis.calibration?.calibratedHost || '专属校准'}.zip`
-      : 'FlowStudio_通用可视化Chrome侧边栏插件_v6.8.zip';
+      ? `FlowStudio_通用可视化Chrome侧边栏插件_v${FLOW_STUDIO_VERSION}_${xrayDiagnosis.calibration?.calibratedHost || '专属校准'}.zip`
+      : `FlowStudio_通用可视化Chrome侧边栏插件_v${FLOW_STUDIO_VERSION}.zip`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -618,14 +619,14 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-blue-300 flex items-center gap-1.5 min-w-0 truncate">
                     <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">形态一（最推荐 · 以声定画全自动枢纽版 v6.8）</span>
+                    <span className="truncate">形态一（最推荐 · 以声定画全自动枢纽版 v{FLOW_STUDIO_VERSION}）</span>
                   </span>
                   <span className="text-[11px] font-mono text-emerald-300 whitespace-nowrap shrink-0">
                     防403实时续签直传
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  <strong>全新 v6.8 以声定画全自动闭环版：</strong>针对 Google Flow 画布 60 秒短效临时签名链接，新增<strong>逐幕拉流前实时重唤醒最新签名流 + 跨域免 Cookie 防 403 拉流 + 逐幕即时落盘断点续收</strong>，以 2MB 分片跨页直传回本工作台自动完成音画对齐与高清成片合成下载！已跑完的页面覆盖升级 v4.1 后无需重跑，点下方一键收片即可直接出成片。
+                  <strong>全新 v{FLOW_STUDIO_VERSION} 以声定画全自动闭环版：</strong>针对 Google Flow 画布 60 秒短效临时签名链接，新增<strong>逐幕拉流前实时重唤醒最新签名流 + 跨域免 Cookie 防 403 拉流 + 逐幕即时落盘断点续收</strong>，以 2MB 分片跨页直传回本工作台自动完成音画对齐与高清成片合成下载！已跑完的页面覆盖升级 v4.1 后无需重跑，点下方一键收片即可直接出成片。
                 </p>
               </div>
 
@@ -637,8 +638,8 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                 >
                   <PackageCheck className="w-4 h-4" />
                   {xrayDiagnosis?.valid
-                    ? '下载已注入 X光校准指纹的 v6.8 专属插件 (.zip)'
-                    : '一键下载防403全自动收片合成版 Chrome 插件 v6.8 (.zip)'}
+                    ? `下载已注入 X光校准指纹的 v${FLOW_STUDIO_VERSION} 专属插件 (.zip)`
+                    : `一键下载防403全自动收片合成版 Chrome 插件 v${FLOW_STUDIO_VERSION} (.zip)`}
                 </button>
                 <button
                   type="button"
@@ -744,7 +745,7 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                 rows={4}
                 value={rawXrayInput}
                 onChange={(e) => setRawXrayInput(e.target.value)}
-                placeholder='在此粘贴从 Chrome 侧边栏 v6.8 点击「一键复制黑匣子故障诊断包」得到的 JSON ("schema": "flow_dom_xray_v3"...)'
+                placeholder={`在此粘贴从 Chrome 侧边栏 v${FLOW_STUDIO_VERSION} 点击「一键复制黑匣子故障诊断包」得到的 JSON ("schema": "flow_dom_xray_v3"...)`}
                 className="w-full p-2.5 font-mono text-xs text-slate-200 bg-[#070A12] border border-[#24304D] rounded focus:border-indigo-400 focus:outline-none"
               />
 
@@ -762,7 +763,7 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                     onClick={handleDownloadExtensionZip}
                     className="px-3.5 py-2 text-xs font-bold text-emerald-100 bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/50 rounded-md whitespace-nowrap"
                   >
-                    下载已烤入该网页专属特征的定制 v6.8 插件 (.zip)
+                    下载已烤入该网页专属特征的定制 v{FLOW_STUDIO_VERSION} 插件 (.zip)
                   </button>
                 )}
               </div>
@@ -888,7 +889,7 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                   断点续跑完成后：后续全程一键全自动收片 → 音画对齐 → 合成导出成片
                 </div>
                 <p className="text-slate-300 mt-0.5">
-                  无需逐条下载拖片或切页点按钮：已升级 v6.8 插件可实时续签跨页拉取 Google Flow 画布全部成片（防 60s 签名过期 403，逐幕落盘断点续收）并自动合成下载；若您已把 MP4 下载在电脑上，也可点右侧按钮一次选完自动合成导出。
+                  无需逐条下载拖片或切页点按钮：已升级 v{FLOW_STUDIO_VERSION} 插件可实时续签跨页拉取 Google Flow 画布全部成片（防 60s 签名过期 403，逐幕落盘断点续收）并自动合成下载；若您已把 MP4 下载在电脑上，也可点右侧按钮一次选完自动合成导出。
                 </p>
               </div>
               <div className="text-[11px] font-mono text-slate-300 tabular-nums">
@@ -896,7 +897,7 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                   ? `插件桥已就绪 v${extBridgeStatus.version} · ${
                       extBridgeStatus.hasFlowTab ? '已检测到 Google Flow 标签页' : '请保持 Flow 标签页打开'
                     }`
-                  : '待连接 v6.8 插件跨页直通桥（支持右侧本地一键全自动兜底）'}
+                  : `待连接 v${FLOW_STUDIO_VERSION} 插件跨页直通桥（支持右侧本地一键全自动兜底）`}
               </div>
             </div>
 
@@ -962,7 +963,7 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
           <div className="p-3.5 bg-[#0A0E17] border border-[#1E2A42] rounded-lg flex flex-col gap-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-slate-100">
-                Google Flow v6.8（全片自动跑完 → 防403实时续签收片回传 → 自动音画对齐与合成导出成片）使用说明：
+                Google Flow v{FLOW_STUDIO_VERSION}（全片自动跑完 → 防403实时续签收片回传 → 自动音画对齐与合成导出成片）使用说明：
               </span>
               <span className="text-[11px] text-emerald-300 font-mono">
                 注意：运行前请先关闭 Google Flow 网页的 F12 窗口，让 CDP 硬件真鼠标独占生效
@@ -970,8 +971,8 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
             </div>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-2 text-slate-300 leading-relaxed">
               <div className="p-2.5 bg-[#111827] border border-[#1F2B42] rounded">
-                <div className="font-bold text-blue-300 mb-1">1. 覆盖升级 v6.8 免重跑</div>
-                加载 chrome-extension-v5 或解压 v6.8 覆盖原插件目录，在 <code className="text-slate-100">chrome://extensions</code> 点刷新 ↻；已跑完的 18 镜无需重新生成。
+                <div className="font-bold text-blue-300 mb-1">1. 覆盖升级 v{FLOW_STUDIO_VERSION} 免重跑</div>
+                加载 chrome-extension-v5 或解压 v{FLOW_STUDIO_VERSION} 覆盖原插件目录，在 <code className="text-slate-100">chrome://extensions</code> 点刷新 ↻；已跑完的 18 镜无需重新生成。
               </div>
               <div className="p-2.5 bg-[#111827] border border-[#1F2B42] rounded">
                 <div className="font-bold text-emerald-300 mb-1">2. 一键跨页自动收片</div>

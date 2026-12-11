@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from './version';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ActivePresetSelection,
@@ -311,7 +312,11 @@ export default function App() {
     pendingPromises: [],
   });
 
-  // 自动持久化至 localStorage
+  // 自动同步浏览器标签页标题版本号并持久化状态至 localStorage
+  useEffect(() => {
+    document.title = `Flow Studio v${FLOW_STUDIO_VERSION} · 全场景 AI 视频制片与自动合成工作台`;
+  }, []);
+
   useEffect(() => {
     saveStoredPresets(presets);
   }, [presets]);
@@ -325,6 +330,13 @@ export default function App() {
     saveStoredProject(project);
     if (prevProjectIdRef.current !== project.projectId) {
       prevProjectIdRef.current = project.projectId;
+      autoRestoredClipsProjectIdRef.current = '';
+      setVideoItems((prev) => {
+        prev.forEach((v) => {
+          if (v.objectUrl.startsWith('blob:')) URL.revokeObjectURL(v.objectUrl);
+        });
+        return [];
+      });
       setNarrationItems((prev) => {
         prev.forEach((old) => {
           if (old.id.startsWith('tts-zh-')) {
@@ -1362,9 +1374,24 @@ export default function App() {
             height: meta.height,
             assignedTargetId,
           };
-          // 逐幕即时落盘：每传完一幕立即写入素材仓，即使后续网络抖动也绝不丢失已传分幕！
+          // 逐幕即时落盘：每传完一幕立即写入素材仓，并同步持久化至本地 output/_harvested_clips/，刷新/重启也不丢片！
           if (harvestSessionRef.current.sessionId === activeSessionId) {
             setVideoItems((prev) => upsertHarvestedVideoItem(prev, item));
+            const activeTopo = harvestSessionRef.current.topology || 'per_shot';
+            const qs = new URLSearchParams({
+              projectId: projectRef.current.projectId,
+              targetId: assignedTargetId,
+              fileName,
+              topology: activeTopo,
+              durationSec: String(meta.durationSec || fallbackDur),
+              width: String(meta.width || fallbackW),
+              height: String(meta.height || fallbackH),
+            });
+            void fetch(`/api/hub/harvest-cache/save?${qs.toString()}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: blob,
+            }).catch(() => {});
           }
           return item;
         })();
@@ -2202,6 +2229,64 @@ export default function App() {
 
   tryAutoMountProjectAudioRef.current = tryAutoMountProjectAudio;
 
+  const autoRestoredClipsProjectIdRef = useRef<string>('');
+  const tryAutoRestoreHarvestedClips = useCallback(async (targetProj: FlowProject) => {
+    if (!targetProj?.projectId) return;
+    if (extBridgeStatus.harvestRunning) return;
+    if (videoItemsRef.current.length > 0) {
+      autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+      return;
+    }
+    if (autoRestoredClipsProjectIdRef.current === targetProj.projectId) return;
+    try {
+      const resp = await fetch(
+        `/api/hub/harvest-cache/list?projectId=${encodeURIComponent(targetProj.projectId)}`,
+        { cache: 'no-store' }
+      );
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        hasCache?: boolean;
+        manifest?: {
+          projectId: string;
+          topology: VideoImportTopology;
+          clips: Array<{
+            assignedTargetId: string;
+            fileName: string;
+            storedFile: string;
+            naturalDurationSec: number;
+            width: number;
+            height: number;
+            savedAtMs: number;
+          }>;
+        } | null;
+      };
+      autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+      if (!data.ok || !data.hasCache || !data.manifest || data.manifest.clips.length === 0) {
+        return;
+      }
+      if (projectRef.current.projectId !== targetProj.projectId || videoItemsRef.current.length > 0) {
+        return;
+      }
+      const restored: VideoMediaItem[] = data.manifest.clips.map((c, idx) => ({
+        id: `vid-diskcache-${c.savedAtMs}-${idx}`,
+        fileName: c.fileName,
+        objectUrl: `/api/hub/harvest-cache/file?projectId=${encodeURIComponent(
+          targetProj.projectId
+        )}&file=${encodeURIComponent(c.storedFile)}&v=${c.savedAtMs}`,
+        naturalDurationSec: c.naturalDurationSec,
+        width: c.width,
+        height: c.height,
+        assignedTargetId: c.assignedTargetId,
+      }));
+      setTopology(data.manifest.topology || 'per_shot');
+      setAutoSpeedAlign(true);
+      setVideoItems(restored);
+    } catch {
+      // Non-hub static mode
+    }
+  }, [extBridgeStatus.harvestRunning]);
+
   const refreshWin11HubStatus = useCallback(async () => {
     try {
       const resp = await fetch('/api/hub/status');
@@ -2253,6 +2338,7 @@ export default function App() {
                   : `🎉 已装载 Gemini「以声定画」新剧本《${parsed.project.title}》（共 ${parsed.project.shots.length} 个独立分镜），正在自动扫描 auto_audio/ 与 Downloads/ 挂载音轨...`,
               });
               await tryAutoMountProjectAudio(parsed.project, true);
+              await tryAutoRestoreHarvestedClips(parsed.project);
               if (shouldAutoTts && narrationItemsRef.current.length === 0) {
                 setTimeout(() => {
                   handleSynthesizeChineseVoiceover().catch(() => {});
@@ -2263,11 +2349,12 @@ export default function App() {
         }
       } else {
         await tryAutoMountProjectAudio(projectRef.current, false);
+        await tryAutoRestoreHarvestedClips(projectRef.current);
       }
     } catch {
       // Running in static/non-hub environment
     }
-  }, [applyFullBlueprintProject, handleSynthesizeChineseVoiceover, tryAutoMountProjectAudio]);
+  }, [applyFullBlueprintProject, handleSynthesizeChineseVoiceover, tryAutoMountProjectAudio, tryAutoRestoreHarvestedClips]);
 
   useEffect(() => {
     refreshWin11HubStatus();

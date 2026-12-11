@@ -885,6 +885,186 @@ export function removeConsumedTempUploadedFiles(
 /**
  * v6.3 定期清扫超过 maxAgeMs (默认 45 分钟) 的孤立临时缓冲文件与中断作业目录
  */
+
+export interface CachedHarvestClipEntry {
+  assignedTargetId: string;
+  fileName: string;
+  storedFile: string;
+  naturalDurationSec: number;
+  width: number;
+  height: number;
+  byteLength: number;
+  savedAtMs: number;
+}
+
+export interface CachedHarvestProjectManifest {
+  projectId: string;
+  topology: 'per_act' | 'per_shot' | 'full_single';
+  updatedAtMs: number;
+  clips: CachedHarvestClipEntry[];
+}
+
+function sanitizeHarvestCacheToken(raw: string, fallback: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 96);
+  return cleaned || fallback;
+}
+
+export function getHarvestedClipsCacheRootDir(projectRootDir: string): string {
+  const dir = path.join(getHubOutputRootDir(projectRootDir), '_harvested_clips');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function saveHarvestedClipToDiskCache(
+  projectRootDir: string,
+  params: {
+    projectId: string;
+    assignedTargetId: string;
+    fileName: string;
+    topology?: 'per_act' | 'per_shot' | 'full_single';
+    naturalDurationSec?: number;
+    width?: number;
+    height?: number;
+    buffer: Buffer;
+  }
+): CachedHarvestClipEntry {
+  if (!params.buffer || params.buffer.byteLength < 16) {
+    throw new Error('Empty harvested video buffer');
+  }
+  const cacheRoot = getHarvestedClipsCacheRootDir(projectRootDir);
+  const safeProj = sanitizeHarvestCacheToken(params.projectId, 'default_project');
+  const projDir = path.join(cacheRoot, safeProj);
+  fs.mkdirSync(projDir, { recursive: true });
+
+  const safeTarget = sanitizeHarvestCacheToken(params.assignedTargetId, 'shot_1');
+  const extMatch = String(params.fileName || '').match(/\.([a-zA-Z0-9]{2,5})$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+  const storedFile = `${safeTarget}.${ext}`;
+  const fullClipPath = path.join(projDir, storedFile);
+  fs.writeFileSync(fullClipPath, params.buffer);
+
+  const manifestPath = path.join(projDir, 'manifest.json');
+  let manifest: CachedHarvestProjectManifest = {
+    projectId: params.projectId,
+    topology: params.topology || 'per_shot',
+    updatedAtMs: Date.now(),
+    clips: [],
+  };
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as CachedHarvestProjectManifest;
+      if (parsed && Array.isArray(parsed.clips)) {
+        manifest = parsed;
+      }
+    } catch {
+      // Overwrite corrupted manifest
+    }
+  }
+
+  const entry: CachedHarvestClipEntry = {
+    assignedTargetId: params.assignedTargetId,
+    fileName: params.fileName || storedFile,
+    storedFile,
+    naturalDurationSec: Number(params.naturalDurationSec) > 0 ? Number(params.naturalDurationSec) : 8,
+    width: Number(params.width) > 0 ? Number(params.width) : 720,
+    height: Number(params.height) > 0 ? Number(params.height) : 1280,
+    byteLength: params.buffer.byteLength,
+    savedAtMs: Date.now(),
+  };
+
+  const existingIdx = manifest.clips.findIndex((c) => c.assignedTargetId === params.assignedTargetId);
+  if (existingIdx >= 0) {
+    manifest.clips[existingIdx] = entry;
+  } else {
+    manifest.clips.push(entry);
+  }
+  if (params.topology) {
+    manifest.topology = params.topology;
+  }
+  manifest.updatedAtMs = entry.savedAtMs;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+  // Keep at most the 4 most-recently-updated project cache folders so disk stays bounded
+  try {
+    const dirs = fs
+      .readdirSync(cacheRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => {
+        const full = path.join(cacheRoot, d.name);
+        let mtime = 0;
+        try {
+          mtime = fs.statSync(path.join(full, 'manifest.json')).mtimeMs;
+        } catch {
+          try {
+            mtime = fs.statSync(full).mtimeMs;
+          } catch {
+            mtime = 0;
+          }
+        }
+        return { name: d.name, full, mtime };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of dirs.slice(4)) {
+      if (stale.name !== safeProj) {
+        fs.rmSync(stale.full, { recursive: true, force: true });
+      }
+    }
+  } catch {
+    // Ignore pruning errors
+  }
+
+  return entry;
+}
+
+export function listHarvestedClipsFromDiskCache(
+  projectRootDir: string,
+  projectId: string
+): CachedHarvestProjectManifest | null {
+  if (!projectId) return null;
+  const cacheRoot = getHarvestedClipsCacheRootDir(projectRootDir);
+  const safeProj = sanitizeHarvestCacheToken(projectId, 'default_project');
+  const projDir = path.join(cacheRoot, safeProj);
+  const manifestPath = path.join(projDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as CachedHarvestProjectManifest;
+    if (!parsed || !Array.isArray(parsed.clips)) return null;
+    const validClips = parsed.clips.filter((c) => {
+      if (!c || !c.storedFile || path.basename(c.storedFile) !== c.storedFile) return false;
+      const fp = path.join(projDir, c.storedFile);
+      return fs.existsSync(fp);
+    });
+    if (validClips.length === 0) return null;
+    return {
+      ...parsed,
+      clips: validClips,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveHarvestedClipDiskPath(
+  projectRootDir: string,
+  projectId: string,
+  storedFile: string
+): string | null {
+  if (!projectId || !storedFile) return null;
+  const safeFile = path.basename(storedFile);
+  if (!safeFile || safeFile !== storedFile || safeFile === 'manifest.json') return null;
+  const cacheRoot = path.resolve(getHarvestedClipsCacheRootDir(projectRootDir));
+  const safeProj = sanitizeHarvestCacheToken(projectId, 'default_project');
+  const resolved = path.resolve(cacheRoot, safeProj, safeFile);
+  if (!resolved.toLowerCase().startsWith(cacheRoot.toLowerCase() + path.sep.toLowerCase())) {
+    return null;
+  }
+  return fs.existsSync(resolved) ? resolved : null;
+}
+
 export function pruneStaleHubTempFiles(maxAgeMs = 45 * 60 * 1000): number {
   let pruned = 0;
   try {

@@ -1,3 +1,4 @@
+import { FLOW_STUDIO_VERSION } from '../version';
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import {
   Download,
@@ -1329,6 +1330,27 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
           throw new Error(upJson.error || `上传第 ${idx + 1} 条分镜视频失败`);
         }
         uploadedVideoTempIds.set(vidId, upJson.tempId);
+        // v7.0.3 顺带写入本地分镜持久仓（若此前尚未持久化，后续即使刷新或重启服务也能零重收秒级重调音量出片）
+        if (!vItem.objectUrl.includes('/api/hub/harvest-cache/file') && vItem.assignedTargetId) {
+          const qs = new URLSearchParams({
+            projectId: project.projectId,
+            targetId: vItem.assignedTargetId,
+            fileName: vItem.fileName,
+            topology: vItem.assignedTargetId.startsWith('act-')
+              ? 'per_act'
+              : vItem.assignedTargetId === 'full'
+              ? 'full_single'
+              : 'per_shot',
+            durationSec: String(vItem.naturalDurationSec || 8),
+            width: String(vItem.width || 720),
+            height: String(vItem.height || 1280),
+          });
+          void fetch(`/api/hub/harvest-cache/save?${qs.toString()}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: vidBuf,
+          }).catch(() => {});
+        }
       }
 
       const resolvedRes = resolveOutputDimensions();
@@ -2351,7 +2373,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
           <section className="p-4 bg-[#12161F] border border-[#1E2533] rounded-lg flex flex-col gap-3">
             <div>
               <h3 className="text-sm font-semibold text-white">
-                原生画质 & 原生帧率成片导出中心 (v6.8 以声定画)
+                原生画质 & 原生帧率成片导出中心 (v{FLOW_STUDIO_VERSION} 以声定画)
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 自动包含全片中文人声配音与交响侧链配乐：支持 1920×1080 · 16Mbps 硬件编码直出或秒级母带包导出
