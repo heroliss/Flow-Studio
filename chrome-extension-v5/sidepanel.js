@@ -1,5 +1,5 @@
-const SIDEPANEL_VER = '7.0.3';
-const EXPECTED_AGENT_VER = '7.0.3';
+const SIDEPANEL_VER = '7.1.0';
+const EXPECTED_AGENT_VER = '7.1.0';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = {
