@@ -32,7 +32,7 @@ import {
   VideoImportTopology,
   VideoMediaItem,
 } from '../types/studio';
-import { formatNleTimecode } from '../engine/promptCompiler';
+import { formatNleTimecode, groupProjectShotsIntoFlowTakes } from '../engine/promptCompiler';
 import {
   buildTimelineBgmBuffer,
   synthesizeArchetypeBgmChannels,
@@ -641,11 +641,32 @@ export const MediaBinAlignmentView: React.FC<MediaBinAlignmentViewProps> = ({
                             </option>
                           ))}
                         {topology === 'per_shot' &&
-                          project.shots.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              绑定：镜头 #{s.globalIndex} ({s.durationSec}s)
-                            </option>
-                          ))}
+                          (() => {
+                            const takes = groupProjectShotsIntoFlowTakes(project.shots);
+                            const leadTakeMap = new Map(takes.map((t) => [t.leadShot.id, t]));
+                            return project.shots.map((s) => {
+                              const leadTake = leadTakeMap.get(s.id);
+                              if (leadTake && leadTake.isExtendedTake) {
+                                return (
+                                  <option key={s.id} value={s.id}>
+                                    绑定：长镜头组 #{leadTake.leadShot.globalIndex}~#{leadTake.lastShot.globalIndex} (共{leadTake.plannedTotalSec}s · 含{leadTake.memberShots.length - 1}次Extend接续)
+                                  </option>
+                                );
+                              }
+                              if (s.flowAction === 'EXTEND_10S') {
+                                return (
+                                  <option key={s.id} value={s.id}>
+                                    绑定：镜头 #{s.globalIndex} (+{s.durationSec}s Extend · 默认随组首长片自动切分)
+                                  </option>
+                                );
+                              }
+                              return (
+                                <option key={s.id} value={s.id}>
+                                  绑定：镜头 #{s.globalIndex} ({s.durationSec}s)
+                                </option>
+                              );
+                            });
+                          })()}
                         {topology === 'single_full' && <option value="full">绑定：全片完整轨道</option>}
                       </select>
 

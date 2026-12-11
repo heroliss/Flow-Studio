@@ -286,6 +286,16 @@ export const DEFAULT_NARRATIVE_STYLES: NarrativeStylePreset[] = [
 
 export const DEFAULT_FLOW_STRATEGIES: FlowStrategyPreset[] = [
   {
+    id: 'fs-hybrid-variable-extend',
+    name: '⑥ 四档变速混排模式（短中镜 8s 独立快剪 + 15s~24s 超长镜头自动 Extend 接续 · 推荐）',
+    mode: 'hybrid_variable_extend',
+    description: '深度契合 Google Flow 原生 8s 出片与视频接续特性：短冲击镜(4~5s)与中叙事镜(7~8.5s)采用独立新建利落快剪；遇到 15s~24s 沉浸奇观与章节留白超长镜头时，自动启用「首镜新建 + 1~2×Omni Extend 视频无缝接续」，彻底杜绝单镜时长不足！',
+    targetActDurationSec: 55,
+    independentShotSec: 8,
+    firstShotMaxSec: 15,
+    extendShotMaxSec: 10,
+  },
+  {
     id: 'fs-act-continuous',
     name: '① 按幕连贯长镜头（默认推荐 · 大幅减少导出文件）',
     mode: 'act_continuous',

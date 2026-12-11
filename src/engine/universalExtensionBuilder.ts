@@ -708,6 +708,137 @@ function planChronologicalClipsForStudio(rawClips, proj, learnedShotAssetUrls, r
   }
 
   const isAllIndependentShots = shots.length > 1 && !shots.some((s) => s.flowAction === 'EXTEND_10S');
+  const flowTakes = [];
+  for (let i = 0; i < shots.length; i++) {
+    const sh = shots[i] || {};
+    const isExt = i > 0 && sh.flowAction === 'EXTEND_10S';
+    if (!isExt || flowTakes.length === 0) {
+      flowTakes.push({
+        takeIndex: flowTakes.length,
+        leadShot: sh,
+        leadShotIndex: i,
+        lastShot: sh,
+        lastShotIndex: i,
+        memberShots: [sh],
+        memberShotIndices: [i],
+        isExtendedTake: false,
+        plannedTotalSec: Math.max(1, Number(sh.durationSec) || 8)
+      });
+    } else {
+      const curT = flowTakes[flowTakes.length - 1];
+      curT.lastShot = sh;
+      curT.lastShotIndex = i;
+      curT.memberShots.push(sh);
+      curT.memberShotIndices.push(i);
+      curT.isExtendedTake = true;
+      curT.plannedTotalSec += Math.max(1, Number(sh.durationSec) || 8);
+    }
+  }
+  const isHybridTakeMode = !isAllIndependentShots && flowTakes.length > actCount;
+
+  if (isHybridTakeMode && chronological.length > 1) {
+    const fpMap = learnedShotAssetUrls || {};
+    const getShotFpBg = (sObj, sZeroIdx) => normalizeFpBg(fpMap[sObj.id] || fpMap['shot_' + sZeroIdx] || fpMap[String(sObj.globalIndex)] || '');
+    const matchesFpBg = (c, normFp) => {
+      if (!normFp) return false;
+      return normalizeFpBg(c.tileImgNorm) === normFp || normalizeFpBg(c.cleanUrl || c.url) === normFp;
+    };
+    const obsoleteMidIdx = new Set();
+    flowTakes.forEach((tk) => {
+      if (!tk.isExtendedTake) return;
+      const lastFp = getShotFpBg(tk.lastShot, tk.lastShotIndex);
+      const hasFinal = lastFp ? chronological.some((c) => matchesFpBg(c, lastFp) && (c.durationSec || 0) >= 11.0) : false;
+      for (let m = 0; m < tk.memberShots.length - 1; m++) {
+        const midFp = getShotFpBg(tk.memberShots[m], tk.memberShotIndices[m]);
+        if (!midFp || midFp === lastFp) continue;
+        chronological.forEach((c, cIdx) => {
+          if (matchesFpBg(c, midFp) && (hasFinal || (c.durationSec || 0) < 11.5)) obsoleteMidIdx.add(cIdx);
+        });
+      }
+    });
+    const cleanPool = chronological.filter((_, idx) => !obsoleteMidIdx.has(idx));
+    const assignedByTake = new Map();
+    const usedPoolIdx = new Set();
+    for (let tIdx = 0; tIdx < flowTakes.length; tIdx++) {
+      const tk = flowTakes[tIdx];
+      let bestIdx = -1;
+      let bestScore = -1e9;
+      for (let m = tk.memberShots.length - 1; m >= 0; m--) {
+        const normFp = getShotFpBg(tk.memberShots[m], tk.memberShotIndices[m]);
+        if (!normFp) continue;
+        const isFinal = m === tk.memberShots.length - 1;
+        cleanPool.forEach((c, pIdx) => {
+          if (usedPoolIdx.has(pIdx) || !matchesFpBg(c, normFp)) return;
+          const sc = (isFinal ? 1000 : 400) + (c.durationSec || 0) * 10 + pIdx * 0.01;
+          if (sc > bestScore) { bestScore = sc; bestIdx = pIdx; }
+        });
+        if (bestIdx >= 0 && isFinal) break;
+      }
+      if (bestIdx >= 0) {
+        usedPoolIdx.add(bestIdx);
+        assignedByTake.set(tIdx, cleanPool[bestIdx]);
+      }
+    }
+    const remPool = cleanPool.filter((_, pIdx) => !usedPoolIdx.has(pIdx));
+    const freeTakes = [];
+    for (let tIdx = 0; tIdx < flowTakes.length; tIdx++) {
+      if (!assignedByTake.has(tIdx)) freeTakes.push(tIdx);
+    }
+    if (remPool.length > 0 && freeTakes.length > 0) {
+      if (remPool.length <= freeTakes.length) {
+        const alignTail = (reachedCanvasBottom === false) && (remPool.length < freeTakes.length);
+        const slots = alignTail ? freeTakes.slice(freeTakes.length - remPool.length) : freeTakes.slice(0, remPool.length);
+        for (let k = 0; k < slots.length && k < remPool.length; k++) assignedByTake.set(slots[k], remPool[k]);
+      } else {
+        const K = freeTakes.length;
+        const M = remPool.length;
+        const dp = Array.from({ length: K }, () => new Array(M).fill(-1e9));
+        const prevC = Array.from({ length: K }, () => new Array(M).fill(-1));
+        const scoreP = (tk, cIdx) => {
+          const dur = remPool[cIdx].durationSec || 8;
+          const nextDur = cIdx + 1 < M ? (remPool[cIdx + 1].durationSec || 0) : 0;
+          const ladderPen = nextDur >= dur + 3.5 ? -14 : 4;
+          return tk.isExtendedTake
+            ? (dur >= 11.5 ? (42 - Math.abs(dur - tk.plannedTotalSec) * 0.8 + ladderPen + cIdx * 0.01) : (-25 + ladderPen))
+            : (dur <= 11.5 ? (26 - Math.abs(dur - 8) * 0.5 + ladderPen + cIdx * 0.01) : -18);
+        };
+        for (let m = 0; m <= M - K; m++) dp[0][m] = scoreP(flowTakes[freeTakes[0]], m);
+        for (let k = 1; k < K; k++) {
+          let bestV = -1e9, bestI = -1;
+          for (let m = k; m <= M - (K - k); m++) {
+            if (dp[k - 1][m - 1] > bestV) { bestV = dp[k - 1][m - 1]; bestI = m - 1; }
+            dp[k][m] = bestV + scoreP(flowTakes[freeTakes[k]], m);
+            prevC[k][m] = bestI;
+          }
+        }
+        let bestM = K - 1;
+        for (let m = K - 1; m < M; m++) if (dp[K - 1][m] > dp[K - 1][bestM]) bestM = m;
+        const chosen = new Array(K);
+        let curM = bestM;
+        for (let k = K - 1; k >= 0; k--) { chosen[k] = curM; curM = prevC[k][curM]; }
+        for (let k = 0; k < K; k++) assignedByTake.set(freeTakes[k], remPool[chosen[k]]);
+      }
+    }
+    return {
+      topology: 'per_shot',
+      selectedClips: Array.from(assignedByTake.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([tIdx, clip]) => {
+          const tk = flowTakes[tIdx];
+          const lead = tk.leadShot || {};
+          const sPad = String(lead.globalIndex || (tk.leadShotIndex + 1)).padStart(2, '0');
+          const ePad = String((tk.lastShot && tk.lastShot.globalIndex) || (tk.lastShotIndex + 1)).padStart(2, '0');
+          const pfx = tk.isExtendedTake ? ('Take_' + sPad + '_to_' + ePad) : ('Shot_' + sPad);
+          return {
+            ...clip,
+            chronologicalIndex: tIdx,
+            assignedTargetId: lead.id || ('shot-' + (tk.leadShotIndex + 1)),
+            suggestedFileName: pfx + '_' + sanitizeSeg(lead.actTitle || 'Clip') + '.mp4'
+          };
+        })
+    };
+  }
+
   if ((chronological.length >= shotCount && shotCount > actCount) || (isAllIndependentShots && chronological.length > 1)) {
     const fpMap = learnedShotAssetUrls || {};
     const activeFpSet = new Set(Object.values(fpMap).map((u) => normalizeFpBg(u)).filter(Boolean));
@@ -1078,9 +1209,10 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
     let activeProj = opts.project || (pingInfo && pingInfo.project) || null;
     const preShots = (activeProj && Array.isArray(activeProj.shots)) ? activeProj.shots : [];
     const preAllIndep = preShots.length > 1 && !preShots.some((s) => s.flowAction === 'EXTEND_10S');
+    const preTakeCount = preShots.filter((s, idx) => idx === 0 || s.flowAction !== 'EXTEND_10S').length;
     const preActSet = new Set();
     preShots.forEach((s) => { if (typeof s.actIndex === 'number') preActSet.add(s.actIndex); });
-    const expectedClipCount = preAllIndep
+    const expectedClipCount = (preAllIndep || preTakeCount > preActSet.size)
       ? preShots.length
       : (preActSet.size > 0 ? preActSet.size : preShots.length);
 

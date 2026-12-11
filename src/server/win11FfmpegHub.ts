@@ -2066,7 +2066,7 @@ export async function renderMasterMp4WithLocalFfmpeg(
         streamInfoCache.set(srcVideoPath, srcInfo);
         const srcTotalDur = srcInfo.durationSec;
         const hasUsableSourceAudio = Boolean(srcInfo.hasAudio && sfxLinearGain > 0.001);
-        const rate = Math.max(0.5, Math.min(2.0, Number(seg.playbackRate) || 1));
+        const rate = Math.max(0.28, Math.min(2.0, Number(seg.playbackRate) || 1));
         const needRate = Math.abs(rate - 1.0) >= 0.005;
         const baseStartOffset = Math.max(
           0,
@@ -2122,6 +2122,32 @@ export async function renderMasterMp4WithLocalFfmpeg(
       );
       return maxSafe >= 4 ? Math.min(baseDissolveFrames, maxSafe) : 0;
     });
+
+    // v7.3 实拍视频零重播硬门禁：
+    // 对所有真实 Flow 视频片段 (srcTotalDur >= 1.8s)，结合本镜精确声长与前导叠化帧消耗，自动钳制单程最大允许速率，
+    // 从数学根源上确保 (srcTotalDur - startOffset) / rate >= exactSegDur + 0.21，100% 杜绝跳回 0.00s 重放第二遍！
+    for (let i = 0; i < segments.length; i++) {
+      const meta = resolvedSources[i];
+      if (!meta.srcVideoPath || meta.srcTotalDur < 1.8) continue;
+      const availSrcSec = Math.max(0, meta.srcTotalDur - meta.baseStartOffset);
+      if (availSrcSec < 1.8) continue;
+      const prevDissolveSec = (i > 0 ? dissolveFramesToNext[i - 1] : 0) / fps;
+      const maxSinglePassRate =
+        availSrcSec / (segmentGrid[i].exactSegDur + prevDissolveSec + 0.22);
+      if (meta.rate > maxSinglePassRate) {
+        meta.rate = Math.max(0.28, Math.floor(maxSinglePassRate * 995) / 1000);
+        meta.needRate = Math.abs(meta.rate - 1.0) >= 0.005;
+      }
+    }
+
+    const buildFfmpegAtempoFilters = (playbackRate: number): string[] => {
+      const clamped = Math.max(0.28, Math.min(2.0, playbackRate));
+      if (clamped >= 0.5) {
+        return [`atempo=${clamped.toFixed(5)}`];
+      }
+      const stage = Math.max(0.5, Math.sqrt(clamped));
+      return [`atempo=${stage.toFixed(5)}`, `atempo=${stage.toFixed(5)}`];
+    };
 
     // 阶段 4/5 (36% -> 88%)：零死锁分镜标准化 + 电影级光学柔切转场 + 分镜级单帧字幕直烧 + GPU 硬件直编 CFR .mov
     const normalizedSegPaths = new Array<string>(segments.length);
@@ -2287,12 +2313,16 @@ export async function renderMasterMp4WithLocalFfmpeg(
 
       const filterParts: string[] = [];
       const ptsFactor = (1 / rate).toFixed(5);
+      const needSmoothSlowMoInterp = Boolean(srcVideoPath && rate < 0.86 && srcTotalDur >= 1.8);
       const baseVf = srcVideoPath
         ? [
-            ...(needRate ? [`setpts=${ptsFactor}*(PTS-STARTPTS)`] : []),
             `scale=${outW}:${outH}:force_original_aspect_ratio=increase`,
             `crop=${outW}:${outH}`,
             'setsar=1',
+            ...(needRate ? [`setpts=${ptsFactor}*(PTS-STARTPTS)`] : []),
+            ...(needSmoothSlowMoInterp
+              ? [`framerate=fps=${fps}:interp_start=16:interp_end=240:scene=100`]
+              : []),
             `fps=${fps}`,
             'format=yuv420p',
             ...chapterFadeFilters,
@@ -2354,7 +2384,7 @@ export async function renderMasterMp4WithLocalFfmpeg(
         const afadeOut = Math.min(curMode === 'cut' ? 0.035 : 0.22, exactSegDur * 0.2);
         const afadeOutStart = Math.max(0, exactSegDur - afadeOut);
         const sfxChain = [
-          ...(needRate ? ['asetpts=PTS-STARTPTS', `atempo=${rate.toFixed(5)}`] : []),
+          ...(needRate ? ['asetpts=PTS-STARTPTS', ...buildFfmpegAtempoFilters(rate)] : []),
           'aformat=sample_rates=48000:channel_layouts=stereo',
           `atrim=end_sample=${exactSamples}`,
           'asetpts=PTS-STARTPTS',

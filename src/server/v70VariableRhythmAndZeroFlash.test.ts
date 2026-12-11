@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   compileDirectorPrompt,
   computeAudioVideoAlignment,
+  groupProjectShotsIntoFlowTakes,
   parseAndValidateProjectJson,
+  planFlowTimeline,
 } from '../engine/promptCompiler';
 import { INITIAL_PRESETS_COLLECTION, TITLE_SKIN_LABELS } from '../data/defaultPresets';
 import {
@@ -466,7 +468,7 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
     version: string;
   };
-  assert.equal(pkg.version, '7.2.1');
+  assert.equal(pkg.version, '7.3.0');
   assert.equal(FLOW_STUDIO_VERSION, pkg.version);
 
   // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
@@ -819,5 +821,268 @@ test('v7.2.1 high-contrast dual-stroke platform safe-zone overlay renders mock U
   assert.ok(
     !drawnTexts.some((t) => t.includes('安全净空参考')),
     'Safe-zone overlay must be 100% hidden when isExporting is true'
+  );
+});
+
+
+test('v7.3.0 zero shot-replay engine: all 36 shots of Golden 300s with native 8.0s Flow clips compute single-pass rates & real FFmpeg 8.0s->14.6s render never loops back to 0.0s', async () => {
+  const proj = DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
+  const native8sVideos = proj.shots.map((s, idx) => ({
+    id: `v8s-${idx + 1}`,
+    fileName: `Shot_${String(idx + 1).padStart(2, '0')}.mp4`,
+    objectUrl: `blob:mock-${idx + 1}`,
+    naturalDurationSec: 8.0,
+    width: 720,
+    height: 1280,
+    assignedTargetId: s.id,
+  }));
+
+  const plans = computeAudioVideoAlignment(proj.shots, native8sVideos, [], 'per_shot', true);
+  assert.equal(plans.length, 36);
+
+  for (let i = 0; i < plans.length; i++) {
+    const p = plans[i];
+    const prevDissolveSec = i > 0 && plans[i - 1].transitionToNext === 'dissolve' ? 0.375 : 0;
+    const shiftedStart = p.videoOffsetInFileSec + prevDissolveSec * p.playbackRate;
+    const singlePassAvailSec = (8.0 - shiftedStart) / p.playbackRate;
+    assert.ok(
+      singlePassAvailSec >= p.effectiveDurationSec + 0.18,
+      `Shot #${p.globalIndex} (${p.effectiveDurationSec}s, rate=${p.playbackRate}) would run out of 8.0s clip at ${singlePassAvailSec.toFixed(2)}s!`
+    );
+  }
+
+  // Real FFmpeg pixel verification: encode an 8.0s split-color clip (0..4s pure Red, 4..8s pure Green)
+  // into a 14.60s (350 frames @ 24fps) slot (even passing stale playbackRate=0.88 to verify server hard anti-loop clamp!)
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v73_zero_replay_'));
+  const split8sClip = path.join(tmpRoot, 'split_red4s_green4s.mp4');
+  const wav15s = path.join(tmpRoot, 'voice_14_6s.wav');
+
+  try {
+    execFileSync('ffmpeg', [
+      '-nostdin', '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=c=#FF0000:s=360x640:r=24:d=4.0',
+      '-f', 'lavfi', '-i', 'color=c=#00FF00:s=360x640:r=24:d=4.0',
+      '-f', 'lavfi', '-i', 'sine=frequency=320:sample_rate=48000:d=8.0',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+      '-map', '[v]', '-map', '2:a',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', split8sClip,
+    ]);
+    execFileSync('ffmpeg', [
+      '-nostdin', '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=14.6',
+      '-c:a', 'pcm_s16le', wav15s,
+    ]);
+
+    const tVid = saveTempUploadedBuffer(fs.readFileSync(split8sClip), 'mp4');
+    const tWav = saveTempUploadedBuffer(fs.readFileSync(wav15s), 'wav');
+
+    const started = startFfmpegMasterRenderJob(tmpRoot, {
+      projectTitle: 'v7.3零重播单程插帧慢放验证',
+      width: 360,
+      height: 640,
+      fps: 24,
+      totalDurationSec: 14.6,
+      masterWavTempId: tWav,
+      nativeVideoSfxVolumePercent: 100,
+      segments: [
+        {
+          shotId: 's36',
+          globalIndex: 36,
+          actIndex: 5,
+          effectiveDurationSec: 14.6,
+          playbackRate: 0.88, // Intentionally pass old 0.88x floor to verify server auto-clamps to ~0.52x single-pass!
+          videoTempId: tVid,
+          videoOffsetInFileSec: 0,
+          transitionToNext: 'dip_dark',
+        },
+      ],
+      overlayIntervals: [{ durationSec: 14.6, pngBase64: null }],
+    });
+
+    let snap = getFfmpegRenderJobStatus(started.jobId);
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline && snap && snap.status === 'running') {
+      await new Promise((r) => setTimeout(r, 90));
+      snap = getFfmpegRenderJobStatus(started.jobId);
+    }
+    assert.equal(snap?.status, 'done', `v7.3 slow-mo render failed: ${snap?.error}`);
+
+    const rawFrames = execFileSync('ffmpeg', [
+      '-nostdin', '-hide_banner', '-loglevel', 'error',
+      '-i', snap!.result!.mp4Path,
+      '-vf', 'format=rgb24,crop=2:2:180:320',
+      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+    ]);
+    const frameCount = Math.floor(rawFrames.length / 12);
+    assert.equal(frameCount, 350, `Expected exact 350 frames (14.6s @ 24fps), got ${frameCount}`);
+
+    // First half (e.g. frame 48 = 2.0s and frame 120 = 5.0s) must be Red
+    for (const f of [48, 120]) {
+      const r = rawFrames[f * 12];
+      const g = rawFrames[f * 12 + 1];
+      assert.ok(r >= 190 && g <= 45, `Expected Red in first half at frame ${f}, got R=${r}, G=${g}`);
+    }
+
+    // Second half all the way to t=13.8s (frames 210..332, right before final 0.48s fade-out) must stay 100% Green — NEVER loop back to Red!
+    for (let f = 210; f <= 332; f += 12) {
+      const r = rawFrames[f * 12];
+      const g = rawFrames[f * 12 + 1];
+      assert.ok(
+        g >= 180 && r <= 45,
+        `SHOT REPLAY LOOP DETECTED at frame ${f} (${(f / 24).toFixed(2)}s): expected second-half Green, but wrapped back to R=${r}, G=${g}!`
+      );
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('v7.3.0 hybrid variable-rhythm + 15s-25s+ video continuation (EXTEND_10S): timeline planning, ladder-card harvest filtering, and contiguous 1.0x take slicing within same chapter', () => {
+  // 1. Verify flagship fs-hybrid-variable-extend preset plans mixed 4-8s INDEPENDENT cuts + 15s-24s NEW+EXTEND long takes
+  const hybridStrategy = INITIAL_PRESETS_COLLECTION.flowStrategies.find(
+    (s) => s.id === 'fs-hybrid-variable-extend'
+  )!;
+  assert.ok(hybridStrategy, 'Missing fs-hybrid-variable-extend preset');
+  assert.equal(hybridStrategy.mode, 'hybrid_variable_extend');
+
+  const planned300 = planFlowTimeline(300, hybridStrategy);
+  const sum300 = planned300.reduce((acc, s) => acc + s.durationSec, 0);
+  assert.equal(sum300, 300, 'planFlowTimeline must sum to exact 300s in hybrid_variable_extend mode');
+  assert.ok(planned300.some((s) => s.flowAction === 'INDEPENDENT' && s.durationSec <= 5));
+  assert.ok(planned300.some((s) => s.flowAction === 'INDEPENDENT' && s.durationSec >= 7 && s.durationSec <= 8));
+  assert.ok(planned300.some((s) => s.flowAction === 'EXTEND_10S'), 'Must include EXTEND_10S video continuation slots');
+
+  // 2. Build a 2-chapter, 9-shot hybrid project mixing INDEPENDENT 8s shots AND a 23s 3-step (NEW+2xEXTEND) + 16s 2-step (NEW+EXTEND) long take in the SAME chapters!
+  const hybridProject = {
+    ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project,
+    projectId: 'proj-v73-hybrid-extend',
+    title: 'v7.3四档变速与23s视频接续混排测试',
+    totalDurationSec: 67,
+    shots: [
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[0], id: 'hy-s1', actIndex: 1, shotIndexInAct: 1, globalIndex: 1, flowAction: 'INDEPENDENT' as const, durationSec: 4.5, rhythmGear: 'rapid_impact' as const, transitionToNext: 'cut' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[1], id: 'hy-s2', actIndex: 1, shotIndexInAct: 2, globalIndex: 2, flowAction: 'INDEPENDENT' as const, durationSec: 8.0, rhythmGear: 'narrative_drive' as const, transitionToNext: 'cut' as const },
+      // 23.0s 3-step extended long take inside Act 1 (#3 NEW 8s + #4 EXTEND 8s + #5 EXTEND 7s), followed by another INDEPENDENT #6 inside Act 1!
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[2], id: 'hy-s3', actIndex: 1, shotIndexInAct: 3, globalIndex: 3, flowAction: 'NEW_15S' as const, durationSec: 8.0, rhythmGear: 'deep_long_take' as const, transitionToNext: 'dissolve' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[3], id: 'hy-s4', actIndex: 1, shotIndexInAct: 4, globalIndex: 4, flowAction: 'EXTEND_10S' as const, durationSec: 8.0, rhythmGear: 'deep_long_take' as const, transitionToNext: 'cut' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[4], id: 'hy-s5', actIndex: 1, shotIndexInAct: 5, globalIndex: 5, flowAction: 'EXTEND_10S' as const, durationSec: 7.0, rhythmGear: 'deep_long_take' as const, transitionToNext: 'cut' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[5], id: 'hy-s6', actIndex: 1, shotIndexInAct: 6, globalIndex: 6, flowAction: 'INDEPENDENT' as const, durationSec: 7.5, rhythmGear: 'narrative_drive' as const, transitionToNext: 'dip_dark' as const },
+      // Act 2: 16.0s 2-step extended long take (#7 NEW 8s + #8 EXTEND 8s) + #9 INDEPENDENT 5.0s
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[6], id: 'hy-s7', actIndex: 2, shotIndexInAct: 1, globalIndex: 7, flowAction: 'NEW_15S' as const, durationSec: 8.0, rhythmGear: 'deep_long_take' as const, transitionToNext: 'cut' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[7], id: 'hy-s8', actIndex: 2, shotIndexInAct: 2, globalIndex: 8, flowAction: 'EXTEND_10S' as const, durationSec: 8.0, rhythmGear: 'breathing_swell' as const, transitionToNext: 'dissolve' as const },
+      { ...DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.shots[8], id: 'hy-s9', actIndex: 2, shotIndexInAct: 3, globalIndex: 9, flowAction: 'INDEPENDENT' as const, durationSec: 5.0, rhythmGear: 'rapid_impact' as const, transitionToNext: 'dip_dark' as const },
+    ],
+  };
+
+  const takes = groupProjectShotsIntoFlowTakes(hybridProject.shots);
+  assert.equal(takes.length, 6, '9 shots with 3 EXTEND_10S steps must group into exact 6 exported Flow takes');
+  assert.equal(takes[2].plannedTotalSec, 23);
+  assert.equal(takes[4].plannedTotalSec, 16);
+
+  // Simulate Google Flow Main Canvas containing 9 cards (6 final takes + 3 un-extended intermediate base/mid ladder cards!)
+  // Chronological creation order (oldest -> newest):
+  // s1(8s), s2(8s), s3_base(8s), s4_mid(16s), s5_final(24s), s6(8s), s7_base(8s), s8_final(16s), s9(8s)
+  const chronoCards = [
+    { id: 'c_s1', dur: 8.0 },
+    { id: 'c_s2', dur: 8.0 },
+    { id: 'c_s3_base', dur: 8.0 },
+    { id: 'c_s4_mid', dur: 16.0 },
+    { id: 'c_s5_final24', dur: 24.0 },
+    { id: 'c_s6', dur: 8.0 },
+    { id: 'c_s7_base', dur: 8.0 },
+    { id: 'c_s8_final16', dur: 16.0 },
+    { id: 'c_s9', dur: 8.0 },
+  ];
+  // Grid is newest-first (top-left = newest c_s9)
+  const newestFirstCanvas = [...chronoCards].reverse().map((c, gridPos) => ({
+    clipId: c.id,
+    url: `https://storage.googleapis.com/flow/${c.id}.mp4`,
+    cleanUrl: `https://storage.googleapis.com/flow/${c.id}.mp4`,
+    tileImgNorm: `https://lh3.googleusercontent.com/p_${c.id}`,
+    durationSec: c.dur,
+    width: 720,
+    height: 1280,
+    visualTop: 80 + Math.floor(gridPos / 4) * 260,
+    visualLeft: 200 + (gridPos % 4) * 180,
+  }));
+
+  // Verify BOTH zero-fingerprint monotonic DP AND URL-fingerprinted harvesting pick the exact 6 final clips!
+  const zeroFpHarvest = planChronologicalHarvestSelection(newestFirstCanvas, hybridProject, {}, { reachedCanvasBottom: true });
+  assert.equal(zeroFpHarvest.topology, 'per_shot');
+  assert.equal(zeroFpHarvest.droppedRetryClipCount, 3);
+  assert.deepEqual(
+    zeroFpHarvest.selectedClips.map((c) => c.clipId),
+    ['c_s1', 'c_s2', 'c_s5_final24', 'c_s6', 'c_s8_final16', 'c_s9']
+  );
+  assert.deepEqual(
+    zeroFpHarvest.selectedClips.map((c) => c.assignedTargetId),
+    ['hy-s1', 'hy-s2', 'hy-s3', 'hy-s6', 'hy-s7', 'hy-s9']
+  );
+  assert.ok(zeroFpHarvest.selectedClips[2].suggestedFileName.startsWith('Take_03_to_05_'));
+
+  const learnedFp: Record<string, string> = {
+    'hy-s1': 'https://storage.googleapis.com/flow/c_s1.mp4',
+    'hy-s2': 'https://storage.googleapis.com/flow/c_s2.mp4',
+    'hy-s3': 'https://storage.googleapis.com/flow/c_s3_base.mp4',
+    'hy-s4': 'https://storage.googleapis.com/flow/c_s4_mid.mp4',
+    'hy-s5': 'https://storage.googleapis.com/flow/c_s5_final24.mp4',
+    'hy-s6': 'https://storage.googleapis.com/flow/c_s6.mp4',
+    'hy-s7': 'https://storage.googleapis.com/flow/c_s7_base.mp4',
+    'hy-s8': 'https://storage.googleapis.com/flow/c_s8_final16.mp4',
+    'hy-s9': 'https://storage.googleapis.com/flow/c_s9.mp4',
+  };
+  const fpHarvest = planChronologicalHarvestSelection(newestFirstCanvas, hybridProject, learnedFp, { reachedCanvasBottom: true });
+  assert.deepEqual(
+    fpHarvest.selectedClips.map((c) => c.clipId),
+    ['c_s1', 'c_s2', 'c_s5_final24', 'c_s6', 'c_s8_final16', 'c_s9']
+  );
+
+  // 3. Verify computeAudioVideoAlignment slices the 24.0s extended clip contiguously across Shots #3, #4, #5 at unified 1.04x rate with internal 'cut' seams!
+  const harvestedVideoItems = fpHarvest.selectedClips.map((c, idx) => ({
+    id: `hv-${idx + 1}`,
+    fileName: c.suggestedFileName,
+    objectUrl: c.url,
+    naturalDurationSec: c.durationSec,
+    width: c.width,
+    height: c.height,
+    assignedTargetId: c.assignedTargetId,
+  }));
+
+  const aligned = computeAudioVideoAlignment(hybridProject.shots, harvestedVideoItems, [], 'per_shot', true);
+  assert.equal(aligned.length, 9);
+  assert.ok(aligned.every((a) => a.hasRealVideo), 'All 9 shots (including EXTEND_10S members) must report hasRealVideo=true');
+
+  // Check 3-step 23s take (#3, #4, #5 sharing hv-3 of 24.0s)
+  assert.equal(aligned[2].videoItemId, 'hv-3');
+  assert.equal(aligned[3].videoItemId, 'hv-3');
+  assert.equal(aligned[4].videoItemId, 'hv-3');
+  assert.equal(aligned[2].playbackRate, aligned[3].playbackRate);
+  assert.equal(aligned[3].playbackRate, aligned[4].playbackRate);
+  assert.equal(aligned[2].videoOffsetInFileSec, 0);
+  assert.ok(
+    Math.abs(aligned[3].videoOffsetInFileSec - aligned[2].effectiveDurationSec * aligned[2].playbackRate) < 0.01,
+    'Shot #4 must continue at exact tail timestamp of Shot #3 inside 24s extended video'
+  );
+  assert.ok(
+    Math.abs(
+      aligned[4].videoOffsetInFileSec -
+        (aligned[3].videoOffsetInFileSec + aligned[3].effectiveDurationSec * aligned[3].playbackRate)
+    ) < 0.01,
+    'Shot #5 must continue at exact tail timestamp of Shot #4 inside 24s extended video'
+  );
+  assert.equal(aligned[2].transitionToNext, 'cut', 'Internal seam inside continuous extended take must be 0-frame cut, never double-dissolve!');
+  assert.equal(aligned[3].transitionToNext, 'cut');
+  // Shot #6 (same Act 1, right after extended take!) must bind to its own independent clip hv-4 at offset 0
+  assert.equal(aligned[5].videoItemId, 'hv-4');
+  assert.equal(aligned[5].videoOffsetInFileSec, 0);
+
+  // 4. Verify exported Chrome extension contains hybrid take harvesting & intra-act detail-exit logic
+  const extFiles = buildUniversalChromeExtensionFiles(hybridProject);
+  const bgSrc = extFiles.find((f) => f.path.endsWith('background.js'))!.content;
+  const spSrc = extFiles.find((f) => f.path.endsWith('sidepanel.js'))!.content;
+  assert.ok(bgSrc.includes('isHybridTakeMode'), 'background.js must include hybrid extended take harvesting');
+  assert.ok(
+    spSrc.includes('const exitDetailOnNewAct = isShotMode && !rawIsExtend && idx > 0'),
+    'sidepanel.js must exit Video Detail Timeline Editor whenever transitioning to a non-EXTEND shot, even within the same actIndex'
   );
 });

@@ -1,4 +1,5 @@
 import { FlowProject, VideoImportTopology } from '../types/studio';
+import { FlowTakeGroup, groupProjectShotsIntoFlowTakes } from './promptCompiler';
 
 export interface DiscoveredFlowClipMeta {
   clipId: string;
@@ -155,6 +156,177 @@ export function planChronologicalHarvestSelection(
 
   const isAllIndependentShots =
     project.shots.length > 1 && !project.shots.some((s) => s.flowAction === 'EXTEND_10S');
+  const flowTakes: FlowTakeGroup[] = groupProjectShotsIntoFlowTakes(project.shots);
+  const isHybridTakeMode = !isAllIndependentShots && flowTakes.length > actCount;
+
+  // 情形 B0（v7.3 四档变速 + 15s~25s+ 视频接续混排模式）：
+  // 同一工程或同一章节内既有 8s 独立快剪镜头，又有 NEW_15S + 1~2×EXTEND_10S 合成的 15s~25s+ 超长接续镜头！
+  // 自动剔除延长过程中的未延长短基底废片，并将每条成片精准绑定到对应 FlowTakeGroup 的首镜 (leadShot.id)，交由对齐引擎做连续零跳变切分！
+  if (isHybridTakeMode && chronological.length > 1) {
+    const fpMap = learnedShotAssetUrls || {};
+    const getShotFp = (shotId: string, shotZeroIdx: number, globalIdx: number): string =>
+      normalizeHarvestFingerprint(
+        fpMap[shotId] || fpMap[`shot_${shotZeroIdx}`] || fpMap[String(globalIdx)] || ''
+      );
+    const clipMatchesFp = (c: DiscoveredFlowClipMeta, normFp: string): boolean => {
+      if (!normFp) return false;
+      const cImg = normalizeHarvestFingerprint(c.tileImgNorm);
+      const cVid = normalizeHarvestFingerprint(c.cleanUrl || c.url);
+      return cImg === normFp || cVid === normFp;
+    };
+
+    // 识别已被最终延长版取代的“中间态短基底卡”指纹（即多步 Extend 组中非最后一镜的指纹，且画布上同时存在另一张已命中末镜指纹或 >=11.5s 的长卡）
+    const obsoleteIntermediateClipIndices = new Set<number>();
+    for (const take of flowTakes) {
+      if (!take.isExtendedTake) continue;
+      const lastFp = getShotFp(take.lastShot.id, take.lastShotIndex, take.lastShot.globalIndex);
+      const hasDistinctFinalCard = lastFp
+        ? chronological.some((c) => clipMatchesFp(c, lastFp) && (c.durationSec || 0) >= 11.0)
+        : false;
+      for (let m = 0; m < take.memberShots.length - 1; m++) {
+        const midShot = take.memberShots[m];
+        const midShotIdx = take.memberShotIndices[m];
+        const midFp = getShotFp(midShot.id, midShotIdx, midShot.globalIndex);
+        if (!midFp || midFp === lastFp) continue;
+        chronological.forEach((c, cIdx) => {
+          if (clipMatchesFp(c, midFp) && (hasDistinctFinalCard || (c.durationSec || 0) < 11.5)) {
+            obsoleteIntermediateClipIndices.add(cIdx);
+          }
+        });
+      }
+    }
+
+    const cleanPool = chronological.filter((_, idx) => !obsoleteIntermediateClipIndices.has(idx));
+    const assignedByTakeIdx = new Map<number, DiscoveredFlowClipMeta>();
+    const usedPoolIndices = new Set<number>();
+
+    // 第一通道：按每组长镜头/独立镜的 URL 指纹精确锁定（优先匹配最终延长完成态 lastShot 指纹；若 Flow 原地更新卡片保留了首镜海报则匹配同组最长成片）
+    for (let tIdx = 0; tIdx < flowTakes.length; tIdx++) {
+      const take = flowTakes[tIdx];
+      let bestHitIdx = -1;
+      let bestHitScore = -Infinity;
+
+      for (let m = take.memberShots.length - 1; m >= 0; m--) {
+        const ms = take.memberShots[m];
+        const msIdx = take.memberShotIndices[m];
+        const normFp = getShotFp(ms.id, msIdx, ms.globalIndex);
+        if (!normFp) continue;
+        const isFinalStep = m === take.memberShots.length - 1;
+
+        cleanPool.forEach((c, pIdx) => {
+          if (usedPoolIndices.has(pIdx)) return;
+          if (!clipMatchesFp(c, normFp)) return;
+          const score = (isFinalStep ? 1000 : 400) + (c.durationSec || 0) * 10 + pIdx * 0.01;
+          if (score > bestHitScore) {
+            bestHitScore = score;
+            bestHitIdx = pIdx;
+          }
+        });
+        if (bestHitIdx >= 0 && isFinalStep) break;
+      }
+
+      if (bestHitIdx >= 0) {
+        usedPoolIndices.add(bestHitIdx);
+        assignedByTakeIdx.set(tIdx, cleanPool[bestHitIdx]);
+      }
+    }
+
+    // 第二通道：对无指纹的存量卡片与剩余镜头组执行保序单调动态规划对齐（自动跳过 8s->16s->24s 阶梯中间废卡，精准保留独立 8s 镜与最终 16s/24s 长镜！）
+    const remPool = cleanPool.filter((_, pIdx) => !usedPoolIndices.has(pIdx));
+    const freeTakeIndices: number[] = [];
+    for (let tIdx = 0; tIdx < flowTakes.length; tIdx++) {
+      if (!assignedByTakeIdx.has(tIdx)) freeTakeIndices.push(tIdx);
+    }
+
+    if (remPool.length > 0 && freeTakeIndices.length > 0) {
+      if (remPool.length <= freeTakeIndices.length) {
+        const alignFromTopNewest =
+          options?.reachedCanvasBottom === false && remPool.length < freeTakeIndices.length;
+        const targetTakeSlots = alignFromTopNewest
+          ? freeTakeIndices.slice(freeTakeIndices.length - remPool.length)
+          : freeTakeIndices.slice(0, remPool.length);
+        for (let k = 0; k < targetTakeSlots.length && k < remPool.length; k++) {
+          assignedByTakeIdx.set(targetTakeSlots[k], remPool[k]);
+        }
+      } else {
+        // remPool.length > freeTakeIndices.length：单调 DP 在 M 条候选中挑出 K = freeTakeIndices.length 条最佳成片
+        const K = freeTakeIndices.length;
+        const M = remPool.length;
+        const dp: number[][] = Array.from({ length: K }, () => new Array(M).fill(-1e9));
+        const prevChoice: number[][] = Array.from({ length: K }, () => new Array(M).fill(-1));
+
+        const scorePair = (take: FlowTakeGroup, clipIdx: number): number => {
+          const clip = remPool[clipIdx];
+          const dur = clip.durationSec || 8;
+          const nextDur = clipIdx + 1 < M ? remPool[clipIdx + 1].durationSec || 0 : 0;
+          const followedByExtendStep = nextDur >= dur + 3.5;
+          const ladderPenalty = followedByExtendStep ? -14 : 4;
+          if (take.isExtendedTake) {
+            return dur >= 11.5
+              ? 42 - Math.abs(dur - take.plannedTotalSec) * 0.8 + ladderPenalty + clipIdx * 0.01
+              : -25 + ladderPenalty;
+          }
+          return dur <= 11.5
+            ? 26 - Math.abs(dur - 8) * 0.5 + ladderPenalty + clipIdx * 0.01
+            : -18;
+        };
+
+        for (let m = 0; m <= M - K; m++) {
+          dp[0][m] = scorePair(flowTakes[freeTakeIndices[0]], m);
+        }
+        for (let k = 1; k < K; k++) {
+          let bestPrevVal = -1e9;
+          let bestPrevIdx = -1;
+          for (let m = k; m <= M - (K - k); m++) {
+            if (dp[k - 1][m - 1] > bestPrevVal) {
+              bestPrevVal = dp[k - 1][m - 1];
+              bestPrevIdx = m - 1;
+            }
+            dp[k][m] = bestPrevVal + scorePair(flowTakes[freeTakeIndices[k]], m);
+            prevChoice[k][m] = bestPrevIdx;
+          }
+        }
+
+        let bestLastM = K - 1;
+        for (let m = K - 1; m < M; m++) {
+          if (dp[K - 1][m] > dp[K - 1][bestLastM]) bestLastM = m;
+        }
+        const chosenClipIndices = new Array<number>(K);
+        let curM = bestLastM;
+        for (let k = K - 1; k >= 0; k--) {
+          chosenClipIndices[k] = curM;
+          curM = prevChoice[k][curM];
+        }
+        for (let k = 0; k < K; k++) {
+          assignedByTakeIdx.set(freeTakeIndices[k], remPool[chosenClipIndices[k]]);
+        }
+      }
+    }
+
+    const selectedClips: PlannedHarvestClip[] = Array.from(assignedByTakeIdx.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([tIdx, clip]) => {
+        const take = flowTakes[tIdx];
+        const lead = take.leadShot;
+        const startPad = String(lead.globalIndex || take.leadShotIndex + 1).padStart(2, '0');
+        const endPad = String(take.lastShot.globalIndex || take.lastShotIndex + 1).padStart(2, '0');
+        const filePrefix = take.isExtendedTake
+          ? `Take_${startPad}_to_${endPad}`
+          : `Shot_${startPad}`;
+        return {
+          ...clip,
+          chronologicalIndex: tIdx,
+          assignedTargetId: lead.id,
+          suggestedFileName: `${filePrefix}_${sanitizeFileSegment(lead.actTitle || 'Clip')}.mp4`,
+        };
+      });
+
+    return {
+      topology: 'per_shot',
+      selectedClips,
+      droppedRetryClipCount: Math.max(0, chronological.length - selectedClips.length),
+    };
+  }
 
   // 情形 B：逐镜独立视频模式（包含以声定画全独立 NEW_15S 工程 —— 即使因中途漏镜使有效视频数 < shotCount，也严禁退化坍缩为 4 条按幕合并 per_act！）
   if ((chronological.length >= shotCount && shotCount > actCount) || (isAllIndependentShots && chronological.length > 1)) {

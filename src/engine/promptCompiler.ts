@@ -49,6 +49,56 @@ export interface PlannedShotSlot {
   durationSec: number;
 }
 
+export interface FlowTakeGroup {
+  takeIndex: number;
+  actIndex: number;
+  leadShot: FlowShot;
+  leadShotIndex: number;
+  lastShot: FlowShot;
+  lastShotIndex: number;
+  memberShots: FlowShot[];
+  memberShotIndices: number[];
+  isExtendedTake: boolean;
+  plannedTotalSec: number;
+}
+
+/**
+ * 将项目分镜列表按 Google Flow 实际导出视频条数聚类为「拍摄镜头组 (FlowTakeGroup)」：
+ * - 每遇到 `NEW_15S` 或 `INDEPENDENT`（或第 1 镜）开启一个新的导出镜头组；
+ * - 紧随其后的连续 1~N 条 `EXTEND_10S` 归入同一连续接续长镜头组（例如 8s 首镜 + 8s Extend + 8s Extend = 24s 超长连贯镜头）。
+ */
+export function groupProjectShotsIntoFlowTakes(shots: FlowShot[]): FlowTakeGroup[] {
+  const takes: FlowTakeGroup[] = [];
+  for (let i = 0; i < shots.length; i++) {
+    const shot = shots[i];
+    const isExtend = i > 0 && shot.flowAction === 'EXTEND_10S';
+    if (!isExtend || takes.length === 0) {
+      takes.push({
+        takeIndex: takes.length,
+        actIndex: shot.actIndex || 1,
+        leadShot: shot,
+        leadShotIndex: i,
+        lastShot: shot,
+        lastShotIndex: i,
+        memberShots: [shot],
+        memberShotIndices: [i],
+        isExtendedTake: false,
+        plannedTotalSec: Math.max(1, Number(shot.durationSec) || 8),
+      });
+    } else {
+      const cur = takes[takes.length - 1];
+      cur.lastShot = shot;
+      cur.lastShotIndex = i;
+      cur.memberShots.push(shot);
+      cur.memberShotIndices.push(i);
+      cur.isExtendedTake = true;
+      cur.plannedTotalSec =
+        Math.round((cur.plannedTotalSec + Math.max(1, Number(shot.durationSec) || 8)) * 100) / 100;
+    }
+  }
+  return takes;
+}
+
 /**
  * 根据目标总时长与 Google Flow 镜头编排策略，规划每一幕与每一镜的精确动作和秒数
  * 严格遵循 Google Flow 限制：首镜新建上限 15s (firstShotMaxSec)，Omni Extend 单段上限 10s (extendShotMaxSec)
@@ -90,6 +140,153 @@ export function planFlowTimeline(
         durationSec: seg,
       });
       remaining -= seg;
+    }
+    return slots;
+  }
+
+  if (strategy.mode === 'hybrid_variable_extend') {
+    // ⑥ 四档变速混排模式：短中镜 (4s~8s) 采用独立新建快剪，15s~24s 超长镜头自动采用「首镜新建 (8s) + 1~2×EXTEND_10S (7s~8s)」视频无缝接续！
+    const targetChapterSec = Math.max(24, strategy.targetActDurationSec || 55);
+    const actCount = Math.max(1, Math.round(clampedTotal / targetChapterSec));
+    const baseClipSec = Math.max(6, Math.min(8, strategy.independentShotSec || 8));
+    const extStepSec = Math.max(5, Math.min(8, extendMax));
+    let remainingTotal = clampedTotal;
+
+    for (let act = 1; act <= actCount; act++) {
+      const actsLeft = actCount - act + 1;
+      const actBudget =
+        act === actCount ? remainingTotal : Math.max(16, Math.round(remainingTotal / actsLeft));
+      remainingTotal -= actBudget;
+
+      let actRem = actBudget;
+      let shotInAct = 1;
+
+      // 1) 章首疾速冲击短镜 (rapid_impact: 4s~5s 独立快切)
+      if (actRem >= 22) {
+        const rapidSec = actRem >= 46 ? 5 : 4;
+        slots.push({
+          globalIndex: slots.length + 1,
+          actIndex: act,
+          shotIndexInAct: shotInAct++,
+          flowAction: 'INDEPENDENT',
+          durationSec: rapidSec,
+        });
+        actRem -= rapidSec;
+      }
+
+      // 2) 中段交替编排：叙事推进独立中镜 (7s~8s) + 沉浸奇观超长接续镜头 (16s~24s = 8s NEW_15S + 1~2×8s EXTEND_10S)
+      while (actRem > 0) {
+        if (actRem >= 36) {
+          // 先走一条 8s 叙事推进独立中镜，再走一条 16s 双段无缝接续长镜头 (8s + 8s)
+          const midSec = Math.min(baseClipSec, 8);
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'INDEPENDENT',
+            durationSec: midSec,
+          });
+          actRem -= midSec;
+
+          const startSec = Math.min(firstMax, baseClipSec);
+          const ext1Sec = Math.min(extendMax, extStepSec);
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'NEW_15S',
+            durationSec: startSec,
+          });
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'EXTEND_10S',
+            durationSec: ext1Sec,
+          });
+          actRem -= startSec + ext1Sec;
+        } else if (actRem >= 21 && actRem <= 25) {
+          // 21s~25s 史诗三段式超长接续镜头 (8s NEW_15S + 8s EXTEND_10S + 5~9s EXTEND_10S)
+          const startSec = Math.min(firstMax, 8);
+          const remAfterStart = actRem - startSec;
+          const ext1Sec = Math.min(extendMax, Math.ceil(remAfterStart / 2));
+          const ext2Sec = remAfterStart - ext1Sec;
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'NEW_15S',
+            durationSec: startSec,
+          });
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'EXTEND_10S',
+            durationSec: ext1Sec,
+          });
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'EXTEND_10S',
+            durationSec: ext2Sec,
+          });
+          actRem = 0;
+        } else if (actRem >= 13 && actRem <= 20) {
+          // 13s~20s 双段无缝接续长镜头 (8s NEW_15S + 5~10s EXTEND_10S，收束章节留白气口)
+          const startSec = Math.min(firstMax, Math.max(7, actRem - Math.min(extendMax, 9)));
+          const extSec = actRem - startSec;
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'NEW_15S',
+            durationSec: startSec,
+          });
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'EXTEND_10S',
+            durationSec: extSec,
+          });
+          actRem = 0;
+        } else if (actRem > 25) {
+          // 26s~35s：拆为 1 条 7~8s 独立推进镜 + 剩余 18~24s 超长接续收尾镜头
+          const midSec = Math.min(8, Math.max(6, actRem - 18));
+          slots.push({
+            globalIndex: slots.length + 1,
+            actIndex: act,
+            shotIndexInAct: shotInAct++,
+            flowAction: 'INDEPENDENT',
+            durationSec: midSec,
+          });
+          actRem -= midSec;
+        } else {
+          // <= 12s：若 > 9s 则拆成 2 条紧凑独立镜 (如 5s + 6s)，确保单条独立镜严守 <= 8.5s 原生舒适区
+          if (actRem > 9) {
+            const firstHalf = Math.floor(actRem / 2);
+            slots.push({
+              globalIndex: slots.length + 1,
+              actIndex: act,
+              shotIndexInAct: shotInAct++,
+              flowAction: 'INDEPENDENT',
+              durationSec: firstHalf,
+            });
+            actRem -= firstHalf;
+          } else {
+            slots.push({
+              globalIndex: slots.length + 1,
+              actIndex: act,
+              shotIndexInAct: shotInAct++,
+              flowAction: 'INDEPENDENT',
+              durationSec: actRem,
+            });
+            actRem = 0;
+          }
+        }
+      }
     }
     return slots;
   }
@@ -254,12 +451,12 @@ ${guardrailsBlock}
   1. 严禁把中文解说里的修辞比喻词或文学意象词直译进 \`flowPromptEn\`（绝对禁止出现 \`torpedo\`, \`constellation\`, \`cathedral\`, \`canyon\`, \`morning sunbeams\`, \`caustic light shafts\`, \`halo\`, \`glowing energy wave\` 等词），否则会严重带偏 Veo 生成海底阳光峡谷、外太空星云或科幻激光特效！
   2. \`flowPromptEn\` 必须完全立足真实物理与解剖学尺度：明确写出各细胞/组织的微米级尺寸对比（如 \`1.5-micrometer rod bacilli\` vs \`2.5-micrometer platelets\` vs \`7.5-micrometer biconcave discoid red blood cells\` vs \`13-micrometer three-lobed nucleus neutrophils\` vs \`22-micrometer macrophages\`）、湿润半透明磷脂双分子层次表面散射、真实生理流体环境及虚拟光纤暗场微距照明；同时要求核心物理动作在镜头窗口内完整呈现并自然收势，杜绝动作未完半途硬切！
 
-【v7.0 专业纪录片四档变速剪辑 × 景别递进 × 选择性转场语法（彻底告别机械等长单调切镜）】
-- 严禁全片所有镜头采用相近秒数（如清一色 7~8 秒等长切换）！必须根据单镜信息密度与戏剧张力，在 \`shots\` 中交替编排四档变速节奏（写入 \`rhythmGear\` 与 \`durationSec\`）：
-  1. \`"rapid_impact"\`（疾速冲击短镜，3.5s ~ 5.2s，配 11~18 字短促有力解说）：用于突发撕裂、高压喷涌、受体瞬间勾连等高能瞬态，画面与节奏凌厉干脆；
-  2. \`"narrative_drive"\`（叙事推进中镜，6.8s ~ 9.6s，配 24~34 字因果解说）：用于生理信号传导、群体集结与防线推进；
-  3. \`"deep_long_take"\`（沉浸纪实长镜，11.0s ~ 14.2s，配 38~48 字完整过程解说）：用于复杂细胞骨架变形、三维纤维蛋白聚合织网、肌动蛋白回缩、新生血管出芽等需要观众屏息凝视的连续微观奇观；
-  4. \`"breathing_swell"\`（章节留白呼吸镜，10.5s ~ 14.6s，安排在每幕尾声）：解说收束后预留 2.2s ~ 2.7s 纯交响乐高潮与3D生理环境音效留白，让观众消化震撼画面。
+【v7.3 专业纪录片四档变速剪辑 × 15s+ 视频接续超长镜头 × 景别递进与选择性转场语法】
+- 严禁全片所有镜头采用相近秒数（如清一色 7~8 秒等长切换）！同时必须尊重 Google Flow (Veo) 的原生出片物理特性——**单次独立生成原片时长约 \`8.0s\`，而通过 \`EXTEND_10S\` 视频接续能力可无缝延长出 \`15s ~ 25s+\` 的一镜到底真长镜头**：
+  1. \`"rapid_impact"\`（疾速冲击短镜，3.5s ~ 5.2s，单条 \`"INDEPENDENT"\`，配 11~18 字短促有力解说）：用于突发撕裂、高压喷涌、受体瞬间勾连等高能瞬态，直切硬剪；
+  2. \`"narrative_drive"\`（叙事推进中镜，6.5s ~ 8.6s，单条 \`"INDEPENDENT"\`，配 22~30 字因果解说）：1:1 完美贴合 Google Flow 原生 8s 视频黄金舒适区；若选用纯独立快剪模式且过程较长，请拆分为两个互补景别（如中景推进 + 微距特写），避免单条独立无延长镜头超过 \`8.8s\`；
+  3. \`"deep_long_take"\`（沉浸纪实长镜 / \`15s~24s\` 超长接续镜头）：当需要呈现 \`13s ~ 24s\` 复杂连续微观奇观（如细胞骨架连续变形、三维纤维蛋白完整结网、血管出芽吻合贯通）时，请优先使用**视频接续组合**——先排 1 条 \`"NEW_15S"\` (\`7s~8s\`) 作为长镜头起始段，紧跟 \`1~2\` 条 \`"EXTEND_10S"\` (\`7s~8s\`/条，英文词以 \`"Omni Extend seamless continuation:"\` 开头，组内衔接 \`transitionToNext\` 设为 \`"cut"\` 无缝直连)，即可在 Google Flow 中合成一条 \`15s ~ 24s\` 满帧 1.0x 原速超长镜头！
+  4. \`"breathing_swell"\`（章节留白呼吸镜，安排在每幕尾声，可单独成镜或作为超长接续镜头的收尾 \`"EXTEND_10S"\` 段）：解说收束后预留 2.2s ~ 2.8s 纯交响乐高潮与 3D 生理环境音效留白，让观众消化震撼画面。
 - 专业景别交替（写入 \`shotScale\`: \`"EWS"\`大全景 | \`"WS"\`远景 | \`"MS"\`中景 | \`"MCU"\`中近景 | \`"CU"\`特写 | \`"ECU"\`超微距大特写）：相邻镜头必须形成鲜明景别反差或动作顺接（例如 \`EWS\` 宏观潜入 -> \`CU\` 破口特写 -> \`WS\` 喷涌全景 -> \`ECU\` 分子级受体扣合），杜绝连续三镜停留在同一中景！
 - 选择性电影转场语法（写入 \`transitionToNext\`，严禁全片滥用叠化）：
   · \`"cut"\`（占全片约 70%~75%）：危机快剪、动作顺接（Match-on-Action）、跨尺度景别跳切一律使用 0 帧利落直切；
@@ -1029,17 +1226,8 @@ export function computeAudioVideoAlignment(
 
   let timelineCursor = 0;
 
-  // 跟踪每个源视频内部消费偏移
-  const videoInternalOffsets: Record<string, number> = {};
-  const validShotIdsSet = new Set(shots.map((s) => s.id));
-  const hasExplicitShotVideoBindings =
-    topology === 'per_shot' &&
-    videoItems.some((v) => Boolean(v.assignedTargetId && validShotIdsSet.has(v.assignedTargetId)));
-
-  for (let i = 0; i < shots.length; i++) {
-    const shot = shots[i];
-
-    // 1. 计算该镜的目标旁白时长
+  // 预先计算每一镜的目标旁白时长与以声定画槽位时长，供 15s+ 多段 Extend 接续长镜头组按真实声长精确切分连续偏移！
+  const precomputedVoiceMeta = shots.map((shot) => {
     let targetAudioSec = shot.durationSec;
     const perShotNarration = narrationItems.find((n) => n.assignedShotId === shot.id);
     if (perShotNarration && perShotNarration.durationSec > 0.2) {
@@ -1048,20 +1236,97 @@ export function computeAudioVideoAlignment(
       const shotWordWeight = computeProsodicSpeechWeight(shot.narrationZh);
       targetAudioSec = (fullNarration.durationSec * shotWordWeight) / totalScriptWords;
     }
+    const isLosslessMasterSplit = Boolean(
+      perShotNarration && typeof perShotNarration.id === 'string' && perShotNarration.id.startsWith('nar-split-')
+    );
+    const breathPad =
+      perShotNarration && perShotNarration.durationSec > 0.2 && !isLosslessMasterSplit ? 0.16 : 0;
+    const desiredAudioSec = Math.max(1.0, Math.round((targetAudioSec + breathPad) * 1000) / 1000);
+    return { targetAudioSec, desiredAudioSec };
+  });
+
+  // 跟踪每个源视频内部消费偏移 & 构建 15s+ 连续接续镜头组 (FlowTakeGroup) 映射表
+  const videoInternalOffsets: Record<string, number> = {};
+  const validShotIdsSet = new Set(shots.map((s) => s.id));
+  const hasExplicitShotVideoBindings =
+    topology === 'per_shot' &&
+    videoItems.some((v) => Boolean(v.assignedTargetId && validShotIdsSet.has(v.assignedTargetId)));
+
+  const flowTakes = groupProjectShotsIntoFlowTakes(shots);
+  const shotToTakeMap = new Map<number, FlowTakeGroup>();
+  for (const take of flowTakes) {
+    for (const sIdx of take.memberShotIndices) {
+      shotToTakeMap.set(sIdx, take);
+    }
+  }
+  const positionalTakeMode =
+    topology === 'per_shot' &&
+    !hasExplicitShotVideoBindings &&
+    flowTakes.length < shots.length &&
+    videoItems.length === flowTakes.length;
+
+  for (let i = 0; i < shots.length; i++) {
+    const shot = shots[i];
+    const { targetAudioSec, desiredAudioSec } = precomputedVoiceMeta[i];
+    const parentTake = shotToTakeMap.get(i);
 
     // 2. 查找匹配的源视频片段及该镜分摊的源视频自然时长
     let matchedVideo: VideoMediaItem | undefined;
     let sourceVideoSliceSec = shot.durationSec;
     let offsetInFileSec = 0;
+    let isSharedExtendedTakeMember = false;
+    let isInternalExtendSeamToNext = false;
 
     if (topology === 'per_shot') {
-      // v7.0.1 严格对位保护：一旦素材仓存在显式分镜 ID 绑定，缺漏分镜必须保持未绑定（绝不回退抓 videoItems[i] 导致张冠李戴错位！）
-      matchedVideo = hasExplicitShotVideoBindings
-        ? videoItems.find((v) => v.assignedTargetId === shot.id)
-        : videoItems.find((v) => v.assignedTargetId === shot.id) || videoItems[i];
-      if (matchedVideo && matchedVideo.naturalDurationSec > 0.2) {
-        sourceVideoSliceSec = matchedVideo.naturalDurationSec;
-        offsetInFileSec = 0;
+      const directBound = videoItems.find((v) => v.assignedTargetId === shot.id);
+      // 检查是否属于一条 15s~25s+ 多段 Extend 无缝接续长镜头组（由首镜绑定整条延长后的合并长视频）
+      const takeHasSeparateTrailingBindings =
+        parentTake &&
+        parentTake.isExtendedTake &&
+        parentTake.memberShots
+          .slice(1)
+          .some((ms) => videoItems.some((v) => v.assignedTargetId === ms.id));
+
+      if (parentTake && parentTake.isExtendedTake && !takeHasSeparateTrailingBindings) {
+        const leadVideo = hasExplicitShotVideoBindings
+          ? videoItems.find((v) => v.assignedTargetId === parentTake.leadShot.id)
+          : videoItems.find((v) => v.assignedTargetId === parentTake.leadShot.id) ||
+            (positionalTakeMode ? videoItems[parentTake.takeIndex] : videoItems[parentTake.leadShotIndex]);
+
+        if (leadVideo && leadVideo.naturalDurationSec > 0.2) {
+          matchedVideo = leadVideo;
+          isSharedExtendedTakeMember = true;
+          isInternalExtendSeamToNext = i < parentTake.lastShotIndex;
+
+          const memberWeights = parentTake.memberShotIndices.map((mIdx) =>
+            autoSpeedAlign
+              ? precomputedVoiceMeta[mIdx].desiredAudioSec
+              : Math.max(0.5, shots[mIdx].durationSec)
+          );
+          const totalTakeWeight = Math.max(
+            0.5,
+            memberWeights.reduce((acc, w) => acc + w, 0)
+          );
+          const posInTake = parentTake.memberShotIndices.indexOf(i);
+          const prevWeightSum = memberWeights
+            .slice(0, Math.max(0, posInTake))
+            .reduce((acc, w) => acc + w, 0);
+          const curWeight = memberWeights[Math.max(0, posInTake)] ?? desiredAudioSec;
+
+          offsetInFileSec = (leadVideo.naturalDurationSec * prevWeightSum) / totalTakeWeight;
+          sourceVideoSliceSec = (leadVideo.naturalDurationSec * curWeight) / totalTakeWeight;
+        }
+      }
+
+      if (!isSharedExtendedTakeMember) {
+        // v7.0.1 严格对位保护：一旦素材仓存在显式分镜 ID 绑定，缺漏分镜必须保持未绑定（绝不回退抓 videoItems[i] 导致张冠李戴错位！）
+        matchedVideo = hasExplicitShotVideoBindings
+          ? directBound
+          : directBound || (positionalTakeMode && parentTake ? videoItems[parentTake.takeIndex] : videoItems[i]);
+        if (matchedVideo && matchedVideo.naturalDurationSec > 0.2) {
+          sourceVideoSliceSec = matchedVideo.naturalDurationSec;
+          offsetInFileSec = 0;
+        }
       }
     } else if (topology === 'per_act') {
       const actKey = `act-${shot.actIndex}`;
@@ -1092,33 +1357,47 @@ export function computeAudioVideoAlignment(
     let effectiveDurationSec = shot.durationSec;
     let playbackRate = 1.0;
 
-    const hasRealVoiceForShot = Boolean(
-      (perShotNarration && perShotNarration.durationSec > 0.2) ||
-      (fullNarration && fullNarration.durationSec > 0.5)
-    );
-
     if (autoSpeedAlign) {
-      // v6.0「以声定画（Audio-First Master Clock）」对齐引擎：
-      // 1) 真实人声时长 + 自然呼吸气口 = 不可压缩的黄金镜头槽位（绝不缩短槽位去挤压人声变调！）；
-      // 2) 当独立生成的 Flow 视频长于该句解说（例如 15s 独立镜头配 8.2s 解说）时，直接以 1.00x 原生 24fps 原速播放并精准裁掉多余尾巴（绝不快放鬼畜！）；
-      //    仅当源视频仅略长 1%~15%（如 27.5s 配 25s 按幕剧本）时做轻柔微贴合，或源视频略短时在 0.88x~1.00x 丝滑区间承接。
-      // v6.5 整轨原声零漂移守恒：由整轨 WAV 全局 DP 切出的 nar-split-* 切片已自带真实句间自然呼吸留白，不再叠加人工 0.16s breathPad！
-      const isLosslessMasterSplit = Boolean(
-        perShotNarration && typeof perShotNarration.id === 'string' && perShotNarration.id.startsWith('nar-split-')
-      );
-      const breathPad =
-        perShotNarration && perShotNarration.durationSec > 0.2 && !isLosslessMasterSplit ? 0.16 : 0;
-      const desiredAudioSec = Math.max(1.0, Math.round((targetAudioSec + breathPad) * 1000) / 1000);
       effectiveDurationSec = desiredAudioSec;
 
       if (matchedVideo && sourceVideoSliceSec > 0.2) {
         const rawRate = sourceVideoSliceSec / desiredAudioSec;
-        if (topology === 'per_shot' && rawRate > 1.0) {
+        if (isSharedExtendedTakeMember) {
+          // 15s~25s+ 连续 Extend 长镜头组：全组各分镜共享恒定连续速率与严丝合缝的连续时间轴切片（绝不在接续点跳速或裁头去尾！）
+          if (rawRate >= 1.0) {
+            playbackRate = Math.round(Math.min(1.38, rawRate) * 100) / 100;
+          } else {
+            const prevPlan = i > 0 ? plans[i - 1] : undefined;
+            const prevUsesDissolve = Boolean(
+              prevPlan &&
+                prevPlan.videoItemId !== matchedVideo.id &&
+                (prevPlan.transitionToNext === 'dissolve' ||
+                  (!prevPlan.transitionToNext && prevPlan.actIndex === shot.actIndex))
+            );
+            const dissolveLeadPad = prevUsesDissolve ? 0.40 : 0;
+            const safeNoLoopRate =
+              sourceVideoSliceSec / (desiredAudioSec + dissolveLeadPad + 0.24);
+            playbackRate = Math.max(
+              0.32,
+              Math.min(0.99, Math.floor(Math.min(rawRate, safeNoLoopRate) * 100) / 100)
+            );
+          }
+          // 依据统一取整后的 playbackRate 精确锁死连续偏移，确保下一段 EXTEND_10S 从上一镜尾帧 0 误差顺接
+          if (parentTake) {
+            const posInTake = parentTake.memberShotIndices.indexOf(i);
+            if (posInTake > 0) {
+              const prevInTakePlan = plans[i - 1];
+              if (prevInTakePlan && prevInTakePlan.videoItemId === matchedVideo.id) {
+                offsetInFileSec =
+                  prevInTakePlan.videoOffsetInFileSec +
+                  prevInTakePlan.effectiveDurationSec * prevInTakePlan.playbackRate;
+              }
+            } else {
+              offsetInFileSec = 0;
+            }
+          }
+        } else if (topology === 'per_shot' && rawRate > 1.0) {
           // v7.0「四档变速纪实流速 + 分档动作弧精准取景」引擎：
-          // 1) 人声与配乐保持 100% 1.00x 原速铁律（effectiveDurationSec = desiredAudioSec）；
-          // 2) 疾速冲击短镜 (`rapid_impact`, 3.5~5.3s)：绝不强拉高倍速导致画面鬼畜！锁定 1.08x~1.24x 自然凌厉流速，跳过开头 0.35s~0.45s 静态帧直取爆发瞬间；
-          // 3) 叙事推进中镜 (`narrative_drive`, 6.8~9.8s) 与沉浸长镜头 (`deep_long_take` / `breathing_swell`, 10.3~14.6s)：
-          //    采用 1.03x~1.42x 纪录片流畅流速，10.6s+ 长镜头可 100% 完整走完 15s 原片全过程奇观，杜绝半途截断！
           if (shot.rhythmGear === 'rapid_impact') {
             const MAX_RAPID_IMPACT_RATE = 1.24;
             playbackRate = Math.round(Math.min(MAX_RAPID_IMPACT_RATE, rawRate) * 100) / 100;
@@ -1138,8 +1417,44 @@ export function computeAudioVideoAlignment(
           }
         } else if (rawRate >= 1.0) {
           playbackRate = Math.round(Math.min(1.35, rawRate) * 100) / 100;
+        } else if (sourceVideoSliceSec >= 1.8) {
+          // v7.3 零重播单程丝滑慢放引擎：
+          // 当原片（如 Google Flow 原生 8.0s 片段）配入 9.4s~14.6s 长解说槽位时，彻底解除旧版 0.88x 硬下限截断，
+          // 自动预留同章光学叠化前导帧余量，计算精确单程不循环慢放倍率（配合 FFmpeg 时域插帧以 24fps 一次丝滑走完，绝不跳回 0.00s 重播第二次！）
+          const prevPlan = i > 0 ? plans[i - 1] : undefined;
+          const prevUsesDissolve = Boolean(
+            prevPlan &&
+              (prevPlan.transitionToNext === 'dissolve' ||
+                (!prevPlan.transitionToNext && prevPlan.actIndex === shot.actIndex))
+          );
+          const dissolveLeadPad = prevUsesDissolve ? 0.40 : 0;
+          const safeSinglePassRate =
+            sourceVideoSliceSec / (desiredAudioSec + dissolveLeadPad + 0.24);
+          playbackRate = Math.max(
+            0.32,
+            Math.min(0.99, Math.floor(Math.min(rawRate, safeSinglePassRate) * 100) / 100)
+          );
         } else {
           playbackRate = Math.round(Math.max(0.88, rawRate) * 100) / 100;
+        }
+
+        // 全局单程防耗尽护栏：无论 rawRate >= 1.0（如 8.0s 原片配 7.1s~7.9s 紧邻槽位）还是 < 1.0，
+        // 均确保扣去 offsetInFileSec 与前导叠化帧后，单遍可用画面时长 >= desiredAudioSec + 0.24s，前后端 100% 零循环重播！
+        if (!isSharedExtendedTakeMember && topology === 'per_shot' && sourceVideoSliceSec >= 1.8) {
+          const prevPlan = i > 0 ? plans[i - 1] : undefined;
+          const prevUsesDissolve = Boolean(
+            prevPlan &&
+              (prevPlan.transitionToNext === 'dissolve' ||
+                (!prevPlan.transitionToNext && prevPlan.actIndex === shot.actIndex))
+          );
+          const dissolveLeadPad = prevUsesDissolve ? 0.40 : 0;
+          const ffmpegTailAndDissolvePad = sourceVideoSliceSec < 11.0 ? dissolveLeadPad + 0.24 : 0;
+          const availFromOffset = Math.max(0.5, sourceVideoSliceSec - offsetInFileSec);
+          const maxNoExhaustRate =
+            Math.floor((availFromOffset / (desiredAudioSec + ffmpegTailAndDissolvePad)) * 100) / 100;
+          if (playbackRate > maxNoExhaustRate) {
+            playbackRate = Math.max(0.32, maxNoExhaustRate);
+          }
         }
       }
     } else {
@@ -1152,6 +1467,9 @@ export function computeAudioVideoAlignment(
 
     const start = Math.round(timelineCursor * 1000) / 1000;
     const end = Math.round((timelineCursor + effectiveDurationSec) * 1000) / 1000;
+    const effectiveTransitionToNext: ShotTransitionType | undefined = isInternalExtendSeamToNext
+      ? 'cut'
+      : shot.transitionToNext;
 
     plans.push({
       shotId: shot.id,
@@ -1168,7 +1486,7 @@ export function computeAudioVideoAlignment(
       videoItemId: matchedVideo?.id,
       videoOffsetInFileSec: Math.round(offsetInFileSec * 1000) / 1000,
       rhythmGear: shot.rhythmGear,
-      transitionToNext: shot.transitionToNext,
+      transitionToNext: effectiveTransitionToNext,
     });
 
     timelineCursor = end;

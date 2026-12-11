@@ -53,10 +53,11 @@ export interface NarrativeStylePreset {
 
 // 4. Google Flow 镜头编排策略库
 export type FlowStrategyMode =
-  | 'act_continuous'      // ① 按幕连贯长镜头（每幕 = 15s 首镜新建 + N×10s Omni Extend）
-  | 'single_take_extend'  // ② 一镜到底全程接续（1×15s + N×10s Extend）
-  | 'independent_fast'    // ③ 独立分镜快剪模式（自由设定单镜秒数）
-  | 'manual_override';    // ④ 单镜级别手动改写模式
+  | 'hybrid_variable_extend' // ⑥ 四档变速混排模式（短中镜 8s 独立快剪 + 15s~25s 超长镜头自动 Extend 视频接续）
+  | 'act_continuous'         // ① 按幕连贯长镜头（每幕 = 15s 首镜新建 + N×10s Omni Extend）
+  | 'single_take_extend'     // ② 一镜到底全程接续（1×15s + N×10s Extend）
+  | 'independent_fast'       // ③ 独立分镜快剪模式（自由设定单镜秒数）
+  | 'manual_override';       // ④ 单镜级别手动改写模式
 
 export interface FlowStrategyPreset {
   id: string;

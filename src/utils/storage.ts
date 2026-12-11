@@ -27,7 +27,7 @@ export const DEFAULT_ACTIVE_SELECTION: ActivePresetSelection = {
   narrativeStyleId: 'ns-bbc-doc',
   targetDurationSec: 300,
   targetCharsPerMinute: 215,
-  flowStrategyId: 'fs-independent-fast',
+  flowStrategyId: 'fs-hybrid-variable-extend',
   titleSubtitleId: 'ts-timed-antimask',
   audioMixId: 'am-triple-full-100',
   preferNativeSourceResolution: true,
@@ -42,7 +42,15 @@ export function loadStoredPresets(): AllPresetsCollection {
       visualStyles: parsed.visualStyles?.length ? parsed.visualStyles : INITIAL_PRESETS_COLLECTION.visualStyles,
       aspectRatios: parsed.aspectRatios?.length ? parsed.aspectRatios : INITIAL_PRESETS_COLLECTION.aspectRatios,
       narrativeStyles: parsed.narrativeStyles?.length ? parsed.narrativeStyles : INITIAL_PRESETS_COLLECTION.narrativeStyles,
-      flowStrategies: parsed.flowStrategies?.length ? parsed.flowStrategies : INITIAL_PRESETS_COLLECTION.flowStrategies,
+      flowStrategies: (() => {
+        const storedList = parsed.flowStrategies || [];
+        if (storedList.length === 0) return INITIAL_PRESETS_COLLECTION.flowStrategies;
+        const existingIds = new Set(storedList.map((p) => p.id));
+        const missingBuiltins = INITIAL_PRESETS_COLLECTION.flowStrategies.filter(
+          (b) => !existingIds.has(b.id)
+        );
+        return missingBuiltins.length > 0 ? [ ...missingBuiltins, ...storedList ] : storedList;
+      })(),
       titleSubtitles: (() => {
         const storedList = parsed.titleSubtitles || [];
         if (storedList.length === 0) return INITIAL_PRESETS_COLLECTION.titleSubtitles;
@@ -110,7 +118,7 @@ export function loadStoredSelection(): ActivePresetSelection {
       merged.aspectRatioId = 'ar-9-16';
       merged.targetDurationSec = 300;
       merged.targetCharsPerMinute = 215;
-      merged.flowStrategyId = 'fs-independent-fast';
+      merged.flowStrategyId = 'fs-hybrid-variable-extend';
       merged.audioMixId = 'am-triple-full-100';
       merged.preferNativeSourceResolution = true;
       localStorage.setItem(STORAGE_KEYS.V70_MIGRATED, '1');

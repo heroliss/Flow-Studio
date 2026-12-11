@@ -663,7 +663,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
         const rateCorrection =
           Math.abs(drift) > 0.06 ? Math.max(-0.14, Math.min(0.14, drift * 0.4)) : 0;
         const nudgedRate = Math.max(
-          0.45,
+          0.28,
           Math.min(2.2, active.plan.playbackRate + rateCorrection)
         );
         if (Math.abs(targetEl.playbackRate - nudgedRate) > 0.015) {

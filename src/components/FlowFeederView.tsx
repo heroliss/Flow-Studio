@@ -348,7 +348,12 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
   };
 
   const recomputeTotals = (shots: FlowShot[]): FlowProject => {
-    const indexed = shots.map((s, i) => ({ ...s, globalIndex: i + 1 }));
+    const actCounters = new Map<number, number>();
+    const indexed = shots.map((s, i) => {
+      const nextInAct = (actCounters.get(s.actIndex) || 0) + 1;
+      actCounters.set(s.actIndex, nextInAct);
+      return { ...s, globalIndex: i + 1, shotIndexInAct: nextInAct };
+    });
     const totalSec = indexed.reduce((acc, s) => acc + s.durationSec, 0);
     const words = indexed.reduce((acc, s) => acc + s.narrationZh.replace(/\s+/g, '').length, 0);
     return {
@@ -390,6 +395,43 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
     };
     onUpdateProject(recomputeTotals([...project.shots, newShot]));
     setActiveShotIdx(project.shots.length);
+  };
+
+  const insertExtendAfterShot = (anchorShotId: string) => {
+    const idx = project.shots.findIndex((s) => s.id === anchorShotId);
+    if (idx < 0) return;
+    const anchor = project.shots[idx];
+    const upgradedAnchor: FlowShot = {
+      ...anchor,
+      flowAction: anchor.flowAction === 'INDEPENDENT' ? 'NEW_15S' : anchor.flowAction,
+      transitionToNext: 'cut',
+    };
+    const extendShot: FlowShot = {
+      id: `shot-ext-${Date.now()}`,
+      actIndex: anchor.actIndex,
+      shotIndexInAct: anchor.shotIndexInAct + 1,
+      globalIndex: anchor.globalIndex + 1,
+      flowAction: 'EXTEND_10S',
+      durationSec: 8,
+      actTitle: anchor.actTitle,
+      visualSummaryZh: `接续第 #${anchor.globalIndex} 镜尾帧连续推进（合为 15s+ 超长连贯镜头）`,
+      flowPromptEn:
+        'Omni Extend seamless continuation: smoothly continue the ongoing cellular/physical motion and camera trajectory from the final frame without scene cut, pure 3D spatial foley SFX, clean frame no text.',
+      narrationZh: '在此填写接续后半段超长镜头的解说词。',
+      ingredientRefs: [...(anchor.ingredientRefs || [])],
+      cameraMovement: anchor.cameraMovement || '无缝延续运镜',
+      shotScale: anchor.shotScale,
+      rhythmGear: 'deep_long_take',
+      transitionToNext: anchor.transitionToNext || 'cut',
+    };
+    const nextShots = [
+      ...project.shots.slice(0, idx),
+      upgradedAnchor,
+      extendShot,
+      ...project.shots.slice(idx + 1),
+    ];
+    onUpdateProject(recomputeTotals(nextShots));
+    setActiveShotIdx(idx + 1);
   };
 
   const deleteShot = (shotId: string) => {
@@ -1496,6 +1538,15 @@ export const FlowFeederView: React.FC<FlowFeederViewProps> = ({
                               />
                               已投喂
                             </label>
+
+                            <button
+                              type="button"
+                              title="在该镜后无缝追加一段 +8s Google Flow 视频接续 (Omni Extend)，合成为 15s~24s+ 一镜到底超长镜头"
+                              onClick={() => insertExtendAfterShot(shot.id)}
+                              className="px-2 py-1 text-[11px] font-medium text-amber-200 bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 rounded whitespace-nowrap"
+                            >
+                              +Extend 接续长镜
+                            </button>
 
                             <button
                               type="button"
