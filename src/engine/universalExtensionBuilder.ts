@@ -255,8 +255,8 @@ export function buildUniversalChromeExtensionFiles(
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v7.0.0)',
-      version: '7.0.0',
+      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v7.0.1)',
+      version: '7.0.1',
       description:
         '打通 Gemini 聊天框一键接单、Win11 本地 FFmpeg 中枢同步、Google Flow 全自动挂图续镜、防403实时续签收片与状态双向回传闭环',
       permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'tabs', 'debugger', 'downloads'],
@@ -645,7 +645,7 @@ function normalizeFpBg(rawUrl) {
   }
 }
 
-function planChronologicalClipsForStudio(rawClips, proj, learnedShotAssetUrls) {
+function planChronologicalClipsForStudio(rawClips, proj, learnedShotAssetUrls, reachedCanvasBottom) {
   const byClean = new Map();
   (Array.isArray(rawClips) ? rawClips : []).forEach((c) => {
     const k = String(c.cleanUrl || c.url || c.clipId || '').trim();
@@ -745,11 +745,16 @@ function planChronologicalClipsForStudio(rawClips, proj, learnedShotAssetUrls) {
       }
     }
     const remClips = pool.filter((_, cIdx) => !usedClipIdx.has(cIdx));
-    let remCur = 0;
-    for (let sIdx = 0; sIdx < shots.length && remCur < remClips.length; sIdx++) {
-      if (!assignedByShot.has(sIdx)) {
-        assignedByShot.set(sIdx, remClips[remCur++]);
-      }
+    const freeSlots = [];
+    for (let sIdx = 0; sIdx < shots.length; sIdx++) {
+      if (!assignedByShot.has(sIdx)) freeSlots.push(sIdx);
+    }
+    const alignNewestTail = (reachedCanvasBottom === false) && (remClips.length < freeSlots.length);
+    const targetSlots = alignNewestTail
+      ? freeSlots.slice(freeSlots.length - remClips.length)
+      : freeSlots.slice(0, remClips.length);
+    for (let k = 0; k < targetSlots.length && k < remClips.length; k++) {
+      assignedByShot.set(targetSlots[k], remClips[k]);
     }
     return {
       topology: 'per_shot',
@@ -923,14 +928,14 @@ async function findOrPrepareFlowStudioWorkbench(preferredTarget, scanOpts) {
     }
   }
 
-  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.0.1:3000) 或最近保存 URL 并在后台自动唤醒！
+  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.1.1:3000) 或最近保存 URL 并在后台自动唤醒！
   const saved = await new Promise((r) => chrome.storage.local.get(['lastStudioWorkbenchUrlV40'], (res) => r(res && res.lastStudioWorkbenchUrlV40)));
   const reopenCandidates = [];
   if (!fastOnly) {
     try {
-      const hubProbe = await withHardTimeout(fetch('http://127.0.0.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
+      const hubProbe = await withHardTimeout(fetch('http://127.0.1.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
       if (hubProbe && hubProbe.ok) {
-        reopenCandidates.push('http://127.0.0.1:3000');
+        reopenCandidates.push('http://127.0.1.1:3000');
       }
     } catch (_e) {}
   }
@@ -1078,7 +1083,7 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
       knownIngredientUrls: knownIngUrls,
       bindings,
       useCdp
-    }, 240000);
+    }, 420000);
     await detachCdpIfAttached(flowTab.id);
 
     if (!discRes || !discRes.ok || !Array.isArray(discRes.clips) || discRes.clips.length === 0) {
@@ -1113,7 +1118,7 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
         });
       }
     }
-    const plan = planChronologicalClipsForStudio(discRes.clips, activeProj || { title: 'FlowStudio', shots: [] }, learnedShotUrls);
+    const plan = planChronologicalClipsForStudio(discRes.clips, activeProj || { title: 'FlowStudio', shots: [] }, learnedShotUrls, discRes.reachedCanvasBottom !== false);
     const projShots = (activeProj && Array.isArray(activeProj.shots)) ? activeProj.shots : [];
     const allIndep = projShots.length > 1 && !projShots.some((s) => s.flowAction === 'EXTEND_10S');
     if (allIndep && plan.selectedClips.length < projShots.length) {
@@ -1365,7 +1370,7 @@ async function ingestCompletedDownloadItemToHub(item) {
   );
   const ea = (st && st.expectedAudioAssets) || {};
 
-  const hubCandidates = ['http://127.0.0.1:3000', 'http://localhost:3000'];
+  const hubCandidates = ['http://127.0.1.1:3000', 'http://localhost:3000'];
   for (const base of hubCandidates) {
     try {
       const resp = await fetch(base + '/api/hub/ingest-downloaded-audio', {
@@ -1475,7 +1480,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '7.0.0' });
+    sendResponse({ ok: true, version: '7.0.1' });
     return true;
   }
 
@@ -1521,7 +1526,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '7.0.0',
+        version: '7.0.1',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1541,6 +1546,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         project: msg.project || null,
         exportMode: msg.exportMode || 'both',
         alsoDownloadMp4: Boolean(msg.alsoDownloadMp4),
+        forceReharvestAll: msg.forceReharvestAll !== false,
         useCdp: true
       });
       sendResponse(res);
@@ -1656,12 +1662,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
-        const hubUrl = String(msg.hubUrl || 'http://127.0.0.1:3000').replace(/\\/+$/, '');
+        const hubUrl = String(msg.hubUrl || 'http://127.0.1.1:3000').replace(/\\/+$/, '');
         let hubSynced = false;
         let hubError = '';
         const candidateHubUrls = [hubUrl];
-        if (hubUrl.includes('127.0.0.1')) {
-          candidateHubUrls.push(hubUrl.replace('127.0.0.1', 'localhost'));
+        if (hubUrl.includes('127.0.1.1')) {
+          candidateHubUrls.push(hubUrl.replace('127.0.1.1', 'localhost'));
         }
         for (const candidateBase of candidateHubUrls) {
           try {
@@ -1690,7 +1696,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
           } catch (e) {
             hubError = (e && e.name === 'AbortError')
-              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.0.1 的拦截）'
+              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.1.1 的拦截）'
               : ((e && e.message) || '本地中枢未启动');
           }
         }
@@ -1835,6 +1841,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           y: Math.round(Number(msg.y) || 0),
           button: 'none',
           buttons: 0
+        });
+        sendResponse({ ok: true, cdpAvailable: true });
+      } catch (err) {
+        sendResponse({ ok: false, cdpAvailable: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'CDP_MOUSE_WHEEL') {
+    (async () => {
+      const att = await ensureCdpAttached(targetTabId);
+      if (!att.ok) {
+        sendResponse({ ok: false, cdpAvailable: false, reason: att.reason });
+        return;
+      }
+      try {
+        await sendCdp(targetTabId, 'Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: Math.round(Number(msg.x) || 720),
+          y: Math.round(Number(msg.y) || 460),
+          deltaX: 0,
+          deltaY: Math.round(Number(msg.deltaY) || 0)
         });
         sendResponse({ ok: true, cdpAvailable: true });
       } catch (err) {
@@ -1993,7 +2022,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const contentJs = `// Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '7.0.0';
+  const AGENT_VER = '7.0.1';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -2276,7 +2305,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           btnLaunch.disabled = true;
           btnSyncOnly.disabled = true;
           subLine.style.color = '#FDE68A';
-          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.0.1:3000) 与插件队列...';
+          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.1.1:3000) 与插件队列...';
 
           let done = false;
           const uiWatchdog = setTimeout(() => {
@@ -2285,7 +2314,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             btnLaunch.disabled = false;
             btnSyncOnly.disabled = false;
             subLine.style.color = '#6EE7B7';
-            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.0.1:3000 查看）';
+            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.1.1:3000 查看）';
           }, 5500);
 
           try {
@@ -6231,36 +6260,145 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // ========================================================================
     // v4.1 防 403 全自动收片引擎：mat-sidenav-content 真实滚动容器寻址 + 实时续签刷新 + 无Cookie优先智能拉流
     // ========================================================================
+    // v7.0.1 穿透 Shadow DOM + 卡片祖先链回溯 + 2px 实测可滚性探针：
+    // 彻底根治旧版 document.querySelectorAll 漏检 Shadow Root 内滚动层、以及把 overflow:hidden 的非滚动外层排在 scs[0] 导致 scrollTop 恒读为 0 的 Bug！
+    const canElementActuallyScroll = (el) => {
+      if (!el || el.scrollHeight <= el.clientHeight + 16) return false;
+      if (el.scrollTop > 0) return true;
+      const st = window.getComputedStyle(el);
+      const oy = (st && st.overflowY) || '';
+      if (oy === 'hidden' || oy === 'clip') return false;
+      const prev = el.scrollTop;
+      try {
+        el.scrollTop = prev + 2;
+        const moved = el.scrollTop !== prev;
+        el.scrollTop = prev;
+        if (moved) return true;
+      } catch (_e) {}
+      return /(auto|scroll|overlay)/i.test(oy);
+    };
+
     const findFlowScrollContainers = () => {
-      const candidates = queryAllDeep(
-        'mat-sidenav-content, cdk-virtual-scroll-viewport, main, [class*="canvas"], [class*="grid"], [class*="scroll"]'
-      );
-      const extra = Array.from(document.querySelectorAll('div, section')).filter((el) => {
-        if (!el || el.scrollHeight <= el.clientHeight + 36) return false;
-        const st = window.getComputedStyle(el);
-        return /(auto|scroll|overlay)/i.test(st.overflowY || '');
-      });
       const merged = [];
       const seen = new Set();
-      candidates.concat(extra).forEach((el) => {
-        if (!el || seen.has(el) || isInsideSidenav(el) || !el.getBoundingClientRect) return;
+      const ancestorPriority = new Set();
+
+      // 1) 最权威路径：直接从当前可见的 flow-grid-tile-container 视频卡片沿 DOM + ShadowHost 向上攀爬定位真实滚动父容器
+      const sampleCards = queryAllDeep('flow-grid-tile-container, flow-asset-card, flow-media-card, flow-clip-card');
+      for (let cIdx = 0; cIdx < Math.min(4, sampleCards.length); cIdx++) {
+        let cur = sampleCards[cIdx];
+        let depth = 0;
+        while (cur && depth < 28) {
+          depth++;
+          const nextParent = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
+          cur = nextParent;
+          if (!cur || cur === document.body || cur === document.documentElement) break;
+          if (!seen.has(cur) && !isInsideSidenav(cur) && canElementActuallyScroll(cur)) {
+            seen.add(cur);
+            ancestorPriority.add(cur);
+            merged.push(cur);
+          }
+        }
+      }
+
+      // 2) 全局穿透 Shadow DOM 补充扫描所有真正可滚的大画布容器
+      const deepAll = queryAllDeep(
+        'cdk-virtual-scroll-viewport, mat-sidenav-content, main, div, section'
+      );
+      for (let i = 0; i < deepAll.length; i++) {
+        const el = deepAll[i];
+        if (!el || seen.has(el) || isInsideSidenav(el) || !el.getBoundingClientRect) continue;
         const r = el.getBoundingClientRect();
-        if (r.width > window.innerWidth * 0.42 && r.height > window.innerHeight * 0.35 && el.scrollHeight > el.clientHeight + 30) {
+        if (r.width > window.innerWidth * 0.34 && r.height > window.innerHeight * 0.32 && canElementActuallyScroll(el)) {
           seen.add(el);
           merged.push(el);
         }
+      }
+
+      const docScroller = document.scrollingElement || document.documentElement;
+      if (docScroller && !seen.has(docScroller) && docScroller.scrollHeight > docScroller.clientHeight + 20) {
+        seen.add(docScroller);
+        merged.push(docScroller);
+      }
+
+      merged.sort((a, b) => {
+        const aAnc = ancestorPriority.has(a) ? 1 : 0;
+        const bAnc = ancestorPriority.has(b) ? 1 : 0;
+        if (aAnc !== bAnc) return bAnc - aAnc;
+        return (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight);
       });
-      merged.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
       return merged;
     };
 
-    const getFlowScrollTop = (scs) => (scs && scs.length > 0 ? scs[0].scrollTop : (window.scrollY || 0));
+    const getFlowScrollTop = (scs) => {
+      let maxTop = window.scrollY || 0;
+      if (scs && scs.length > 0) {
+        for (let i = 0; i < scs.length; i++) {
+          const t = Number(scs[i] && scs[i].scrollTop) || 0;
+          if (t > maxTop) maxTop = t;
+        }
+      }
+      return maxTop;
+    };
+
+    const getFlowMaxScroll = (scs) => {
+      let maxRange = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
+      if (scs && scs.length > 0) {
+        for (let i = 0; i < scs.length; i++) {
+          const el = scs[i];
+          if (!el) continue;
+          const rng = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+          if (rng > maxRange) maxRange = rng;
+        }
+      }
+      return maxRange;
+    };
 
     const setFlowScrollTop = (scs, topPx) => {
       if (scs && scs.length > 0) {
-        scs.forEach((sc) => { sc.scrollTop = topPx; });
+        scs.forEach((sc) => {
+          try {
+            sc.scrollTop = topPx;
+            sc.dispatchEvent(new Event('scroll', { bubbles: true }));
+          } catch (_e) {}
+        });
       }
-      window.scrollTo(0, topPx);
+      try {
+        window.scrollTo(0, topPx);
+      } catch (_e) {}
+    };
+
+    // v7.0.1 无视 <video> 遮挡提取卡片底层海报缩略图 URL（确保 100% 命中生成阶段记录的 posterUrl 指纹！）
+    const extractAnyCardPosterNorm = (card) => {
+      if (!card) return '';
+      const allImgs = queryAllDeep('img, [style*="background-image"]', card);
+      for (let k = 0; k < allImgs.length; k++) {
+        const node = allImgs[k];
+        const rawU = extractNodeImageUrl(node);
+        if (!rawU || rawU.startsWith('data:image/svg')) continue;
+        if (node.tagName === 'IMG') {
+          const nw = Number(node.naturalWidth) || 0;
+          const nh = Number(node.naturalHeight) || 0;
+          if (nw > 0 && nw <= 36 && nh > 0 && nh <= 36) continue;
+        }
+        const norm = normalizeMediaUrl(rawU);
+        if (norm) return norm;
+      }
+      const existV = queryAllDeep('video', card)[0] || null;
+      const posterAttr = (existV && existV.getAttribute && existV.getAttribute('poster')) || '';
+      return posterAttr ? normalizeMediaUrl(posterAttr) : '';
+    };
+
+    const getGridWheelAnchorPoint = () => {
+      const cards = collectTopCanvasMediaCards();
+      if (cards.length > 0) {
+        const r = cards[Math.floor(cards.length / 2)].getBoundingClientRect();
+        return {
+          x: Math.round(Math.max(120, Math.min(window.innerWidth - 120, r.left + r.width * 0.5))),
+          y: Math.round(Math.max(120, Math.min(window.innerHeight - 160, r.top + r.height * 0.5)))
+        };
+      }
+      return { x: Math.round(window.innerWidth * 0.48), y: Math.round(window.innerHeight * 0.45) };
     };
 
     const collectTopCanvasMediaCards = () => {
@@ -6370,51 +6508,96 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await sleep(820);
           }
 
-          // 定位真实滚动容器（如 Angular Material <mat-sidenav-content>）并扫掠顶/中/底收集全部卡片
-          const scrollContainers = findFlowScrollContainers();
-          const scViewH = scrollContainers.length > 0 ? Math.max(360, scrollContainers[0].clientHeight) : 720;
-          const maxScroll = scrollContainers.length > 0
-            ? Math.max(0, scrollContainers[0].scrollHeight - scrollContainers[0].clientHeight)
-            : 0;
-          const scrollStops = [0];
-          if (maxScroll > 140) {
-            const stepPx = Math.max(280, Math.round(scViewH * 0.62));
-            for (let pos = stepPx; pos < maxScroll; pos += stepPx) {
-              scrollStops.push(pos);
-            }
-            scrollStops.push(maxScroll);
-          }
+          // v7.0.1 长画布虚拟滚动零漏收引擎（支持 36~100+ 镜超长竖屏工程）：
+          // 1) 穿透 Shadow DOM 定位真实滚动容器 + CDP 硬件滚轮双通道推进，彻底解决 20 镜以上底部早期分镜未滚到而黑屏的问题；
+          // 2) 重叠锚点相对位移拼接 (Overlap-Anchor Delta Stitching)：通过相邻两屏重叠卡片的视口 Y 差值精确累加 virtualGlobalOffset，
+          //    严禁在单屏循环内调 scrollIntoView 扰动滚动条，确保第 36 镜 (顶) -> 第 1 镜 (底) 的 visualTop 100% 严格单调递增不乱序！
+          let scrollContainers = findFlowScrollContainers();
+          const scViewH = scrollContainers.length > 0
+            ? Math.max(380, scrollContainers[0].clientHeight || window.innerHeight - 160)
+            : Math.max(420, window.innerHeight - 160);
+          const stepPx = Math.max(240, Math.round(scViewH * 0.46));
 
-          // v6.3 虚拟滚动防卸载驻留唤醒架构：
-          // 在 20+ 镜竖屏长画布上，滚回顶部会导致底部旧卡片 DOM 被 Angular 虚拟滚动卸载 (!card.isConnected)。
-          // 因此在每一处 scrollStop 原地即时完成「失败卡点 ↻ 自愈 + 移出再悬停抖动唤醒 <video src> + 坐标记录」，100% 杜绝底部早期分镜漏收！
+          // 先强制归零回到画布最顶端（最新生成的最后一镜所在处）
+          setFlowScrollTop(scrollContainers, 0);
+          if (useCdp) {
+            const wp0 = getGridWheelAnchorPoint();
+            await askBackground({ type: 'CDP_MOUSE_WHEEL', x: wp0.x, y: wp0.y, deltaY: -9000 });
+          }
+          await sleep(340);
+          scrollContainers = findFlowScrollContainers();
+
           const discovered = [];
           const seenClean = new Set();
           const visitedCardSigs = [];
           let remainingLoadFailedCount = 0;
 
-          // v6.9 零误杀网格去重器：绝对禁止仅凭截断文本 cardKeySig 跨不同网格坐标去重！
-          const hasVisitedCardAtStop = (tileImgNorm, _cardKeySig, origTop, origLeft) => {
+          const hasVisitedCardAtStop = (tileImgNorm, existCleanUrl, origTop, origLeft) => {
+            if (existCleanUrl && seenClean.has(existCleanUrl)) return true;
             for (let vIdx = 0; vIdx < visitedCardSigs.length; vIdx++) {
               const prev = visitedCardSigs[vIdx];
               if (tileImgNorm && prev.tileImgNorm && tileImgNorm === prev.tileImgNorm) return true;
-              if (Math.abs(origTop - prev.origTop) <= 46 && Math.abs(origLeft - prev.origLeft) <= 46) return true;
+              if (Math.abs(origTop - prev.origTop) <= 38 && Math.abs(origLeft - prev.origLeft) <= 38) return true;
             }
             return false;
           };
 
-          for (let s = 0; s < scrollStops.length; s++) {
-            const targetStop = scrollStops[s];
-            setFlowScrollTop(scrollContainers, targetStop);
+          let virtualGlobalOffset = 0;
+          let prevDomScrollTop = getFlowScrollTop(scrollContainers);
+          let prevAnchorViewportMap = new Map(); // anchorKey -> viewport r.top
+          let stagnantBottomTicks = 0;
+          let reachedCanvasBottom = false;
+          const MAX_SWEEP_STOPS = 48;
+
+          const collectViewportAnchorSnapshot = () => {
+            const snap = new Map();
+            const cardsNow = collectTopCanvasMediaCards();
+            for (let k = 0; k < cardsNow.length; k++) {
+              const c = cardsNow[k];
+              const rect = c.getBoundingClientRect();
+              if (rect.width < 50 || rect.height < 50) continue;
+              const pNorm = extractAnyCardPosterNorm(c);
+              const vEl = queryAllDeep('video', c)[0] || null;
+              const vSrc = vEl ? (vEl.currentSrc || vEl.getAttribute('src') || '') : '';
+              const vNorm = vSrc ? (normalizeMediaUrl(vSrc) || vSrc) : '';
+              const key = pNorm || vNorm;
+              if (key && !snap.has(key)) {
+                snap.set(key, rect.top);
+              }
+            }
+            return snap;
+          };
+
+          for (let s = 0; s < MAX_SWEEP_STOPS; s++) {
+            const curDomScrollTop = getFlowScrollTop(scrollContainers);
+            const curAnchorMap = collectViewportAnchorSnapshot();
+
+            if (s > 0) {
+              const anchorDeltas = [];
+              curAnchorMap.forEach((nowTop, key) => {
+                if (prevAnchorViewportMap.has(key)) {
+                  const dy = prevAnchorViewportMap.get(key) - nowTop;
+                  if (dy > 4) anchorDeltas.push(dy);
+                }
+              });
+              if (anchorDeltas.length > 0) {
+                anchorDeltas.sort((a, b) => a - b);
+                const medianDy = anchorDeltas[Math.floor(anchorDeltas.length / 2)];
+                virtualGlobalOffset += medianDy;
+              } else if (curDomScrollTop > prevDomScrollTop + 6) {
+                virtualGlobalOffset += (curDomScrollTop - prevDomScrollTop);
+              }
+            }
+
+            const estTotalStops = Math.max(s + 1, Math.ceil(Math.max(virtualGlobalOffset + stepPx, getFlowMaxScroll(scrollContainers)) / stepPx) + 1);
             try {
               chrome.runtime.sendMessage({
                 type: 'FLOW_DISCOVER_STEP_PROGRESS',
                 stopIndex: s + 1,
-                stopTotal: scrollStops.length,
+                stopTotal: estTotalStops,
                 foundSoFar: discovered.length
               });
             } catch (_e) {}
-            await sleep(220);
 
             // 先检查当前视口是否有「视频加载失败」卡片，当场点击右下角 ↻ 重试并等待恢复
             let retriedInViewport = 0;
@@ -6436,68 +6619,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               await sleep(2400);
             }
 
-            const curScrollBase = getFlowScrollTop(scrollContainers);
             const rawVisible = collectTopCanvasMediaCards();
             const viewportEntries = [];
             for (let cIdx = 0; cIdx < rawVisible.length; cIdx++) {
               const card = rawVisible[cIdx];
               const r = card.getBoundingClientRect();
               if (r.width < 50 || r.height < 50) continue;
+              // 仅处理完整落入舒适视口带内的卡片（底部半截卡片留给下一屏 +0.46*scViewH 居中读取，绝不调 scrollIntoView 破坏当前屏滚动基准！）
+              if (s > 0 && r.top < 36) continue;
+              if (r.bottom > window.innerHeight - 54 && r.top > 180) continue;
               viewportEntries.push({
                 card,
-                origTop: Math.round(r.top + curScrollBase),
+                viewTop: r.top,
+                origTop: Math.round(r.top + virtualGlobalOffset),
                 origLeft: Math.round(r.left)
               });
             }
 
-            // 当前视口内按 <=56px 同行聚类从上到下、从左到右排列
             viewportEntries.sort((a, b) => {
               if (Math.abs(a.origTop - b.origTop) > 56) return a.origTop - b.origTop;
               return a.origLeft - b.origLeft;
             });
 
+            let newlyFoundThisStop = 0;
+            const scrollTopAtCapture = Math.round(curDomScrollTop || virtualGlobalOffset);
+
             for (let i = 0; i < viewportEntries.length; i++) {
               const { card, origTop, origLeft } = viewportEntries[i];
               if (!card || !card.isConnected) continue;
 
-              const tileImg = queryAllDeep('img', card).find((im) => isVisibleBox(im, 60, 45)) || null;
-              const existingVidEl = queryAllDeep('video', card)[0] || null;
-              const posterRaw = (existingVidEl && existingVidEl.getAttribute && existingVidEl.getAttribute('poster')) || '';
-              const tileImgNorm = (tileImg ? normalizeMediaUrl(extractNodeImageUrl(tileImg)) : '') || normalizeMediaUrl(posterRaw);
+              const tileImg = queryAllDeep('img', card)[0] || null;
+              const tileImgNorm = extractAnyCardPosterNorm(card);
               if (knownIngNorms.size > 0 && tileImgNorm && knownIngNorms.has(tileImgNorm)) {
-                continue; // 跳过已记录指纹的参考基准图
-              }
-              const cardKeySig = extractCardStableKey(card, tileImgNorm);
-              if (hasVisitedCardAtStop(tileImgNorm, cardKeySig, origTop, origLeft)) {
                 continue;
               }
-              visitedCardSigs.push({ tileImgNorm, cardKeySig, origTop, origLeft });
+              const preVid = queryAllDeep('video', card).find((v) => Boolean(v.currentSrc || v.getAttribute('src')));
+              const preVidSrc = preVid ? (preVid.currentSrc || preVid.getAttribute('src') || '') : '';
+              const preCleanUrl = preVidSrc ? (normalizeMediaUrl(preVidSrc) || preVidSrc) : '';
+
+              if (hasVisitedCardAtStop(tileImgNorm, preCleanUrl, origTop, origLeft)) {
+                continue;
+              }
 
               const cardNowTxt = String((card.innerText || card.textContent) || '');
               if (/异常活动|退还本次生成的费用|unusual activity|违反.*政策|生成失败/i.test(cardNowTxt)) {
-                continue; // v6.4 秒跳过内联生成失败退费灰卡，绝不浪费悬停时间或计入成片
+                visitedCardSigs.push({ tileImgNorm, origTop, origLeft });
+                continue;
               }
               if (/视频加载失败|Failed to load video/i.test(cardNowTxt)) {
                 remainingLoadFailedCount++;
               }
 
-              const liveRect = card.getBoundingClientRect();
-              if (liveRect.top < 56 || liveRect.bottom > window.innerHeight - 72) {
-                card.scrollIntoView({ block: 'center', behavior: 'instant' });
-                await sleep(150);
-              }
-              const scrollTopAtCapture = Math.round(getFlowScrollTop(scrollContainers));
-
-              let vid = queryAllDeep('video', card).find((v) => Boolean(v.currentSrc || v.getAttribute('src')));
+              const cardKeySig = extractCardStableKey(card, tileImgNorm);
+              let vid = preVid;
               if (!vid) {
                 const cc = getCenterCoords(card);
-                // v6.3 移出再移入微抖动：防止滚动后新卡片恰好落在与上一张卡片完全相同的视口坐标 (cc.x, cc.y) 导致浏览器不触发 mouseenter！
                 try {
                   card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, clientX: 16, clientY: 16 }));
                 } catch (_e) {}
                 if (useCdp) {
                   await askBackground({ type: 'CDP_REAL_HOVER', x: 16, y: 16 });
-                  await sleep(45);
+                  await sleep(35);
                 }
                 try {
                   card.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
@@ -6508,13 +6690,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   await askBackground({ type: 'CDP_REAL_HOVER', x: cc.x, y: cc.y });
                 }
                 for (let poll = 0; poll < 7; poll++) {
-                  await sleep(190);
+                  await sleep(175);
                   vid = queryAllDeep('video', card).find((v) => Boolean(v.currentSrc || v.getAttribute('src') || (v.querySelector && v.querySelector('source[src]'))));
                   if (vid) break;
                 }
               }
 
-              // 若卡片明确带有视频播放特征但悬停未唤醒 <video>，点进详情读取后再退回主画布并恢复当前滚动高度
               if (!vid) {
                 const sig = collectAllElementSignals(card);
                 const looksLikeVideoTile =
@@ -6542,6 +6723,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     const dMeta = await readFlowVideoSrcAndMeta(dVid);
                     if (dMeta && !seenClean.has(dMeta.cleanUrl)) {
                       seenClean.add(dMeta.cleanUrl);
+                      visitedCardSigs.push({ tileImgNorm, origTop, origLeft });
+                      newlyFoundThisStop++;
                       discovered.push({
                         ...dMeta,
                         clipId: 'flow_clip_' + (discovered.length + 1),
@@ -6555,32 +6738,135 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   }
                   await exitVideoDetailIfTrapped(bindings, useCdp);
                   await sleep(650);
-                  setFlowScrollTop(scrollContainers, scrollTopAtCapture);
-                  await sleep(200);
+                  setFlowScrollTop(scrollContainers, curDomScrollTop);
+                  await sleep(220);
                   continue;
                 }
               }
 
               if (vid) {
                 const meta = await readFlowVideoSrcAndMeta(vid);
+                const postPosterNorm = tileImgNorm || extractAnyCardPosterNorm(card);
+                visitedCardSigs.push({ tileImgNorm: postPosterNorm, origTop, origLeft });
                 if (meta && !seenClean.has(meta.cleanUrl)) {
                   seenClean.add(meta.cleanUrl);
+                  newlyFoundThisStop++;
                   discovered.push({
                     ...meta,
                     clipId: 'flow_clip_' + (discovered.length + 1),
                     visualTop: Math.round(origTop),
                     visualLeft: Math.round(origLeft),
                     scrollTopAtCapture,
-                    tileImgNorm,
+                    tileImgNorm: postPosterNorm,
                     cardKeySig
                   });
                 }
               }
             }
+
+            // 记录本屏全部可见卡片的锚点位置（含刚刚悬停唤醒出的新 video cleanUrl），供下一屏计算精确像素位移！
+            prevAnchorViewportMap = collectViewportAnchorSnapshot();
+            prevDomScrollTop = getFlowScrollTop(scrollContainers);
+
+            // 尝试向下推进 stepPx：先走真实 DOM scrollTop，若视口卡片未发生位移则立即启用 CDP 硬件鼠标滚轮推进！
+            scrollContainers = findFlowScrollContainers();
+            const targetNextScroll = prevDomScrollTop + stepPx;
+            setFlowScrollTop(scrollContainers, targetNextScroll);
+            await sleep(320);
+
+            const afterDomScrollTop = getFlowScrollTop(scrollContainers);
+            const afterDomAnchors = collectViewportAnchorSnapshot();
+            let shiftedByDom = afterDomScrollTop > prevDomScrollTop + 8;
+            if (!shiftedByDom) {
+              afterDomAnchors.forEach((tNow, k) => {
+                if (prevAnchorViewportMap.has(k) && prevAnchorViewportMap.get(k) - tNow > 10) {
+                  shiftedByDom = true;
+                }
+              });
+            }
+
+            if (!shiftedByDom) {
+              const wp = getGridWheelAnchorPoint();
+              try {
+                const elAtCenter = document.elementFromPoint(wp.x, wp.y) || document.body;
+                elAtCenter.dispatchEvent(new WheelEvent('wheel', { deltaY: stepPx, bubbles: true, cancelable: true }));
+              } catch (_e) {}
+              if (useCdp) {
+                await askBackground({ type: 'CDP_MOUSE_WHEEL', x: wp.x, y: wp.y, deltaY: stepPx });
+              }
+              await sleep(380);
+            }
+
+            const postWheelScrollTop = getFlowScrollTop(scrollContainers);
+            const postWheelAnchors = collectViewportAnchorSnapshot();
+            let anyShiftAtAll = postWheelScrollTop > prevDomScrollTop + 6;
+            if (!anyShiftAtAll) {
+              postWheelAnchors.forEach((tNow, k) => {
+                if (prevAnchorViewportMap.has(k) && prevAnchorViewportMap.get(k) - tNow > 8) {
+                  anyShiftAtAll = true;
+                }
+              });
+            }
+
+            if (!anyShiftAtAll && newlyFoundThisStop === 0) {
+              stagnantBottomTicks++;
+              if (stagnantBottomTicks >= 2) {
+                reachedCanvasBottom = true;
+                break;
+              }
+            } else if (!anyShiftAtAll) {
+              // 本屏有新卡但到底部滚不动了：再做最后一次底部边缘全收（放开底部 54px 裁剪护栏）
+              const bottomEdgeCards = collectTopCanvasMediaCards();
+              for (let bIdx = 0; bIdx < bottomEdgeCards.length; bIdx++) {
+                const bc = bottomEdgeCards[bIdx];
+                const br = bc.getBoundingClientRect();
+                if (br.width < 50 || br.height < 50) continue;
+                const bOrigTop = Math.round(br.top + virtualGlobalOffset);
+                const bOrigLeft = Math.round(br.left);
+                const bPoster = extractAnyCardPosterNorm(bc);
+                if (knownIngNorms.size > 0 && bPoster && knownIngNorms.has(bPoster)) continue;
+                let bVid = queryAllDeep('video', bc).find((v) => Boolean(v.currentSrc || v.getAttribute('src')));
+                const bPreSrc = bVid ? (bVid.currentSrc || bVid.getAttribute('src') || '') : '';
+                const bPreClean = bPreSrc ? (normalizeMediaUrl(bPreSrc) || bPreSrc) : '';
+                if (hasVisitedCardAtStop(bPoster, bPreClean, bOrigTop, bOrigLeft)) continue;
+                if (!bVid) {
+                  const bcc = getCenterCoords(bc);
+                  if (useCdp) await askBackground({ type: 'CDP_REAL_HOVER', x: bcc.x, y: bcc.y });
+                  for (let p = 0; p < 6; p++) {
+                    await sleep(175);
+                    bVid = queryAllDeep('video', bc).find((v) => Boolean(v.currentSrc || v.getAttribute('src')));
+                    if (bVid) break;
+                  }
+                }
+                if (bVid) {
+                  const bMeta = await readFlowVideoSrcAndMeta(bVid);
+                  if (bMeta && !seenClean.has(bMeta.cleanUrl)) {
+                    seenClean.add(bMeta.cleanUrl);
+                    discovered.push({
+                      ...bMeta,
+                      clipId: 'flow_clip_' + (discovered.length + 1),
+                      visualTop: bOrigTop,
+                      visualLeft: bOrigLeft,
+                      scrollTopAtCapture: Math.round(postWheelScrollTop || virtualGlobalOffset),
+                      tileImgNorm: bPoster || extractAnyCardPosterNorm(bc),
+                      cardKeySig: extractCardStableKey(bc, bPoster)
+                    });
+                  }
+                }
+              }
+              reachedCanvasBottom = true;
+              break;
+            } else {
+              stagnantBottomTicks = 0;
+            }
           }
 
           // 扫描完毕将主画布复位到顶部，方便后续按坐标或指纹随时重唤醒任意分幕卡片
           setFlowScrollTop(scrollContainers, 0);
+          if (useCdp && virtualGlobalOffset > 200) {
+            const wpEnd = getGridWheelAnchorPoint();
+            await askBackground({ type: 'CDP_MOUSE_WHEEL', x: wpEnd.x, y: wpEnd.y, deltaY: -(virtualGlobalOffset + 2000) });
+          }
 
           if (discovered.length === 0) {
             const directVids = queryAllDeep('video').filter((v) => !isInsideSidenav(v));
@@ -6597,8 +6883,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             discovered.unshift(detailBackupClip);
           }
 
-          showPageToast(\`✅ 已从 Google Flow 识别到 \${discovered.length} 条成片视频，正在高速直传工作台合成...\`, false);
-          sendResponse({ ok: true, clips: discovered });
+          showPageToast(\`✅ 已从 Google Flow 完整识别到 \${discovered.length} 条成片视频，正在高速直传工作台合成...\`, false);
+          sendResponse({ ok: true, clips: discovered, reachedCanvasBottom });
         } catch (err) {
           sendResponse({ ok: false, error: (err && err.message) || '扫描画布视频异常' });
         }
@@ -6640,12 +6926,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const scored = [];
             for (let i = 0; i < cards.length; i++) {
               const c = cards[i];
-              const tImg = queryAllDeep('img', c).find((im) => isVisibleBox(im, 60, 45)) || null;
+              const tImg = queryAllDeep('img', c)[0] || null;
               const existVid = queryAllDeep('video', c)[0] || null;
               const existVidSrc = existVid ? (existVid.currentSrc || existVid.getAttribute('src') || '') : '';
               const existClean = existVidSrc ? (normalizeMediaUrl(existVidSrc) || existVidSrc) : '';
-              const posterRaw = (existVid && existVid.getAttribute && existVid.getAttribute('poster')) || '';
-              const tNorm = (tImg ? normalizeMediaUrl(extractNodeImageUrl(tImg)) : '') || normalizeMediaUrl(posterRaw);
+              const tNorm = extractAnyCardPosterNorm(c);
 
               if (expectedCleanUrl && existClean && existClean === expectedCleanUrl) {
                 scored.push({ card: c, tileImg: tImg, score: -10000, dist: 0 });
@@ -6671,22 +6956,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           };
 
           let candidates = rankCandidateCardsInViewport();
-          if ((candidates.length === 0 || candidates[0].score > 95) && scrollContainers.length > 0) {
-            const viewH = Math.max(360, scrollContainers[0].clientHeight || 720);
-            const maxSc = Math.max(0, scrollContainers[0].scrollHeight - viewH);
-            const step = Math.max(260, Math.round(viewH * 0.58));
-            const stops = [0];
-            for (let pos = step; pos < maxSc; pos += step) {
-              stops.push(pos);
+          if (candidates.length === 0 || candidates[0].score > 95) {
+            const viewH = scrollContainers.length > 0 ? Math.max(360, scrollContainers[0].clientHeight || 720) : 720;
+            const step = Math.max(260, Math.round(viewH * 0.52));
+            setFlowScrollTop(scrollContainers, 0);
+            if (useCdp) {
+              const wpTop = getGridWheelAnchorPoint();
+              await askBackground({ type: 'CDP_MOUSE_WHEEL', x: wpTop.x, y: wpTop.y, deltaY: -9000 });
             }
-            if (maxSc > 0) stops.push(maxSc);
-            for (let s = 0; s < stops.length; s++) {
-              setFlowScrollTop(scrollContainers, stops[s]);
-              await sleep(190);
+            await sleep(220);
+            for (let s = 0; s < 24; s++) {
               const stopCands = rankCandidateCardsInViewport();
               if (stopCands.length > 0 && stopCands[0].score <= 95) {
                 candidates = stopCands;
                 break;
+              }
+              const beforeTop = getFlowScrollTop(scrollContainers);
+              setFlowScrollTop(scrollContainers, beforeTop + step);
+              await sleep(180);
+              if (getFlowScrollTop(scrollContainers) <= beforeTop + 8 && useCdp) {
+                const wp = getGridWheelAnchorPoint();
+                await askBackground({ type: 'CDP_MOUSE_WHEEL', x: wp.x, y: wp.y, deltaY: step });
+                await sleep(240);
               }
             }
           }
@@ -6896,7 +7187,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>Flow Studio 全链路自动制片侧边栏 v7.0.0</title>
+  <title>Flow Studio 全链路自动制片侧边栏 v7.0.1</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -7161,7 +7452,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   <div>
     <h1>
       <span>Flow Studio · 全链路自动制片台</span>
-      <span class="ver" id="sp-ver-badge">v7.0.0 Gemini×Win11无痕防漏枢纽</span>
+      <span class="ver" id="sp-ver-badge">v7.0.1 Gemini×Win11无痕防漏枢纽</span>
     </h1>
   </div>
 
@@ -7392,8 +7683,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 </html>
 `;
 
-  const sidepanelJs = `const SIDEPANEL_VER = '7.0.0';
-const EXPECTED_AGENT_VER = '7.0.0';
+  const sidepanelJs = `const SIDEPANEL_VER = '7.0.1';
+const EXPECTED_AGENT_VER = '7.0.1';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = ${JSON.stringify(defaultProjectPayload, null, 2)};
@@ -10243,7 +10534,7 @@ document.getElementById('btn-run-single').onclick = async () => {
 `;
 
   const readmeTxt = `====================================================================
- Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v7.0.0
+ Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v7.0.1
 ====================================================================
 
 核心能力与 v6.3 全链路加固亮点：

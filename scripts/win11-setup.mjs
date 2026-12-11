@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
-const TARGET_VER = '7.0.0';
+const TARGET_VER = '7.0.1';
 
 function hr() {
   console.log('====================================================================');
@@ -115,7 +115,7 @@ export async function runWin11Setup() {
     return false;
   }
 
-  // 3. Export Chrome/Edge extension v7.0.0
+  // 3. Export Chrome/Edge extension v7.0.1
   console.log('');
   console.log(`[2/3] 正在导出最新 v${TARGET_VER} Chrome/Edge 浏览器插件目录 (chrome-extension-v5)...`);
   const localTsxCli = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');

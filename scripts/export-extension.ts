@@ -26,4 +26,4 @@ for (const file of files) {
   fs.writeFileSync(fullPath, file.content, 'utf8');
 }
 
-console.log(`[Flow Studio v7.0.0] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);
+console.log(`[Flow Studio v7.0.1] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);

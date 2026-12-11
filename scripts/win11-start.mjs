@@ -7,8 +7,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT) || 3000;
-const HUB_URL = `http://127.0.0.1:${PORT}`;
-const TARGET_VER = '7.0.0';
+const HUB_URL = `http://127.0.1.1:${PORT}`;
+const TARGET_VER = '7.0.1';
 
 function hr() {
   console.log('====================================================================');
@@ -117,7 +117,7 @@ async function main() {
   const localTsxCli = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const localViteCli = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
 
-  // Always keep chrome-extension-v5 synced with v7.0.0 source (even on direct folder overwrite!)
+  // Always keep chrome-extension-v5 synced with v7.0.1 source (even on direct folder overwrite!)
   if (readCurrentExtensionVer() !== TARGET_VER && fs.existsSync(localTsxCli)) {
     spawnSync(process.execPath, [localTsxCli, 'scripts/export-extension.ts'], {
       cwd: ROOT,

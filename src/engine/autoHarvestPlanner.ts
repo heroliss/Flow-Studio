@@ -100,7 +100,8 @@ export function sortClipsVisualNewestFirst<
 export function planChronologicalHarvestSelection(
   rawClips: DiscoveredFlowClipMeta[],
   project: FlowProject,
-  learnedShotAssetUrls?: Record<string, string>
+  learnedShotAssetUrls?: Record<string, string>,
+  options?: { reachedCanvasBottom?: boolean }
 ): HarvestSelectionPlan {
   if (!Array.isArray(rawClips) || rawClips.length === 0) {
     return {
@@ -212,10 +213,18 @@ export function planChronologicalHarvestSelection(
     }
 
     const remainingClips = pool.filter((_, cIdx) => !usedClipIndices.has(cIdx));
-    let remCursor = 0;
-    for (let sIdx = 0; sIdx < project.shots.length && remCursor < remainingClips.length; sIdx++) {
-      if (assignedByShotIdx.has(sIdx)) continue;
-      assignedByShotIdx.set(sIdx, remainingClips[remCursor++]);
+    const freeShotIndices: number[] = [];
+    for (let sIdx = 0; sIdx < project.shots.length; sIdx++) {
+      if (!assignedByShotIdx.has(sIdx)) freeShotIndices.push(sIdx);
+    }
+    // v7.0.1 防顶部截断错位：若某次扫描未滚到底部即中断 (reachedCanvasBottom === false)，画布顶部扫到的均是最新生成的尾部分镜，必须对齐到尾部剩余槽位而非强塞进第1镜！
+    const alignFromTopNewest =
+      options?.reachedCanvasBottom === false && remainingClips.length < freeShotIndices.length;
+    const targetFreeSlots = alignFromTopNewest
+      ? freeShotIndices.slice(freeShotIndices.length - remainingClips.length)
+      : freeShotIndices.slice(0, remainingClips.length);
+    for (let k = 0; k < targetFreeSlots.length && k < remainingClips.length; k++) {
+      assignedByShotIdx.set(targetFreeSlots[k], remainingClips[k]);
     }
 
     const selectedClips: PlannedHarvestClip[] = Array.from(assignedByShotIdx.entries())

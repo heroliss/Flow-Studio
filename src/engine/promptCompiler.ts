@@ -1031,6 +1031,10 @@ export function computeAudioVideoAlignment(
 
   // 跟踪每个源视频内部消费偏移
   const videoInternalOffsets: Record<string, number> = {};
+  const validShotIdsSet = new Set(shots.map((s) => s.id));
+  const hasExplicitShotVideoBindings =
+    topology === 'per_shot' &&
+    videoItems.some((v) => Boolean(v.assignedTargetId && validShotIdsSet.has(v.assignedTargetId)));
 
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i];
@@ -1051,8 +1055,10 @@ export function computeAudioVideoAlignment(
     let offsetInFileSec = 0;
 
     if (topology === 'per_shot') {
-      matchedVideo =
-        videoItems.find((v) => v.assignedTargetId === shot.id) || videoItems[i];
+      // v7.0.1 严格对位保护：一旦素材仓存在显式分镜 ID 绑定，缺漏分镜必须保持未绑定（绝不回退抓 videoItems[i] 导致张冠李戴错位！）
+      matchedVideo = hasExplicitShotVideoBindings
+        ? videoItems.find((v) => v.assignedTargetId === shot.id)
+        : videoItems.find((v) => v.assignedTargetId === shot.id) || videoItems[i];
       if (matchedVideo && matchedVideo.naturalDurationSec > 0.2) {
         sourceVideoSliceSec = matchedVideo.naturalDurationSec;
         offsetInFileSec = 0;

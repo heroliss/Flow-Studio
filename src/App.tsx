@@ -1296,6 +1296,20 @@ export default function App() {
           chunksByClip: new Map(),
           pendingPromises: [],
         };
+        if (!resumingExisting) {
+          setVideoItems((prev) => {
+            prev.forEach((it) => {
+              if (it.objectUrl) {
+                try {
+                  URL.revokeObjectURL(it.objectUrl);
+                } catch {
+                  // ignore
+                }
+              }
+            });
+            return [];
+          });
+        }
         setTopology(nextTopo);
         setAutoSpeedAlign(true);
         setExtBridgeStatus((prev) => ({ ...prev, connected: true, harvestRunning: true }));

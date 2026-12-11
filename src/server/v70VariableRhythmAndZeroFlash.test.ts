@@ -12,6 +12,7 @@ import {
 } from '../engine/promptCompiler';
 import { INITIAL_PRESETS_COLLECTION } from '../data/defaultPresets';
 import { DEFAULT_V70_HEMOSTASIS_300S_BUNDLE } from '../data/demoProjects';
+import { planChronologicalHarvestSelection } from '../engine/autoHarvestPlanner';
 import { buildUniversalChromeExtensionFiles } from '../engine/universalExtensionBuilder';
 import {
   getFfmpegRenderJobStatus,
@@ -326,10 +327,10 @@ test('v7.0 DEFAULT_V70_HEMOSTASIS_300S_BUNDLE enforces 36-shot 4-gear variable r
   assert.ok(directorPrompt.includes('rapid_impact') && directorPrompt.includes('deep_long_take'));
   assert.ok(directorPrompt.includes('transitionToNext'));
 
-  // Verify Chrome Extension v7.0.0 embeds DEFAULT_V70_HEMOSTASIS_300S_BUNDLE and auto-migrates v6.8/v6.9 savedProject
+  // Verify Chrome Extension v7.0.1 embeds DEFAULT_V70_HEMOSTASIS_300S_BUNDLE and auto-migrates v6.8/v6.9 savedProject
   const extFiles = buildUniversalChromeExtensionFiles(proj);
   const sidepanelJs = extFiles.find((f) => f.path === 'sidepanel.js')!.content;
-  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.0';"));
+  assert.ok(sidepanelJs.includes("const SIDEPANEL_VER = '7.0.1';"));
   assert.ok(sidepanelJs.includes('proj-hemostasis-v70-variablerhythm-300s'));
   assert.ok(sidepanelJs.includes("res.savedProject.projectId === 'proj-human-immune-v68-purescience-compare-20s'"));
 
@@ -378,4 +379,66 @@ test('v7.0 DEFAULT_V70_HEMOSTASIS_300S_BUNDLE enforces 36-shot 4-gear variable r
     const rms = Math.sqrt(sumSq / Math.max(1, cnt));
     assert.ok(rms < 0.0005, `Cut #${i + 1} at ${cumSec}s must sit inside pure zero-RMS silence canyon, got RMS=${rms}`);
   }
+});
+
+test('v7.0.1 36-shot 9-row virtual-scroll harvest maps all 36 shots 1:1 and prevents partial top-only scans from scrambling Shot #17 into Shot #1', () => {
+  const proj = DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
+  // Simulate 36 Google Flow cards arranged 4 per row across 9 rows (index 0 = Shot #36 at top-left; index 35 = Shot #1 at bottom-right)
+  const full36Canvas = Array.from({ length: 36 }, (_, gridIdx) => {
+    const shotNumber = 36 - gridIdx; // 36 down to 1
+    const row = Math.floor(gridIdx / 4);
+    const col = gridIdx % 4;
+    return {
+      clipId: `flow_clip_${gridIdx + 1}`,
+      url: `https://storage.googleapis.com/flow/vid_shot_${shotNumber}.mp4?sig=abc`,
+      cleanUrl: `https://storage.googleapis.com/flow/vid_shot_${shotNumber}.mp4`,
+      durationSec: 15,
+      width: 720,
+      height: 1280,
+      visualTop: 76 + row * 266,
+      visualLeft: 718 + col * 156,
+      tileImgNorm: `https://lh3.googleusercontent.com/poster_shot_${shotNumber}`,
+    };
+  });
+
+  const fullPlan = planChronologicalHarvestSelection(full36Canvas, proj, {}, { reachedCanvasBottom: true });
+  assert.equal(fullPlan.topology, 'per_shot');
+  assert.equal(fullPlan.selectedClips.length, 36);
+  for (let i = 0; i < 36; i++) {
+    assert.equal(fullPlan.selectedClips[i].assignedTargetId, proj.shots[i].id);
+    assert.equal(fullPlan.selectedClips[i].cleanUrl, `https://storage.googleapis.com/flow/vid_shot_${i + 1}.mp4`);
+  }
+
+  // Simulate an interrupted top-only scan (reachedCanvasBottom = false) returning only top 20 newest cards (Shots #36..#17)
+  const top20Only = full36Canvas.slice(0, 20);
+  const partialPlan = planChronologicalHarvestSelection(top20Only, proj, {}, { reachedCanvasBottom: false });
+  assert.equal(partialPlan.selectedClips.length, 20);
+  assert.equal(partialPlan.selectedClips[0].assignedTargetId, 'hem-v70-s17', 'Oldest of top-20 must stay at Shot #17, never shift to Shot #1!');
+  assert.equal(partialPlan.selectedClips[19].assignedTargetId, 'hem-v70-s36');
+
+  // Verify computeAudioVideoAlignment never duplicates s17 video onto s01 when explicit shot IDs are bound
+  const partialVideos = partialPlan.selectedClips.map((c, idx) => ({
+    id: `pv-${idx}`,
+    fileName: c.suggestedFileName,
+    objectUrl: c.url,
+    naturalDurationSec: 15,
+    width: 720,
+    height: 1280,
+    assignedTargetId: c.assignedTargetId,
+  }));
+  const alignPlans = computeAudioVideoAlignment(proj.shots, partialVideos, [], 'per_shot', true);
+  assert.equal(alignPlans[0].hasRealVideo, false, 'Unbound Shot #1 must NOT borrow Shot #17 video');
+  assert.equal(alignPlans[16].hasRealVideo, true, 'Bound Shot #17 must match its exact video');
+  assert.equal(alignPlans[35].hasRealVideo, true, 'Bound Shot #36 must match its exact video');
+
+  // Verify extension content.js & background.js contain v7.0.1 Shadow-DOM + Wheel + Overlap-Anchor Harvester
+  const extFiles = buildUniversalChromeExtensionFiles(proj);
+  const contentJs = extFiles.find((f) => f.path === 'content.js')!.content;
+  const bgJs = extFiles.find((f) => f.path === 'background.js')!.content;
+  assert.ok(contentJs.includes('canElementActuallyScroll'));
+  assert.ok(contentJs.includes('extractAnyCardPosterNorm'));
+  assert.ok(contentJs.includes('virtualGlobalOffset'));
+  assert.ok(contentJs.includes('CDP_MOUSE_WHEEL'));
+  assert.ok(bgJs.includes("if (msg.type === 'CDP_MOUSE_WHEEL')"));
+  assert.ok(bgJs.includes('forceReharvestAll: msg.forceReharvestAll !== false'));
 });
