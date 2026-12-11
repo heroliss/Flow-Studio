@@ -67,7 +67,20 @@ import {
   resolveBgmTimelineSegments,
   saveStoredLyriaBgmConfig,
 } from './engine/lyriaBgmCompiler';
-import { TopHeader } from './components/TopHeader';
+import { TopHeader, NavTabStatusBadge } from './components/TopHeader';
+import {
+  ProjectPipelineCommandBar,
+  ProjectRenderedOutputRecord,
+} from './components/ProjectPipelineCommandBar';
+import {
+  clearProjectVideosFromIdbVault,
+  loadProjectAudiosFromIdbVault,
+  loadProjectVideosFromIdbVault,
+  removeAudioSlotFromIdbVault,
+  saveAudioBlobToIdbVault,
+  saveVideoBlobToIdbVault,
+  syncProjectVideoMetaInIdbVault,
+} from './utils/mediaPersistenceVault';
 import { IdeationMatrixView } from './components/IdeationMatrixView';
 import { FlowFeederView } from './components/FlowFeederView';
 import { MediaBinAlignmentView } from './components/MediaBinAlignmentView';
@@ -156,6 +169,14 @@ export default function App() {
     if (tabParam && ['ideation', 'feeder', 'mediabin', 'synthesizer'].includes(tabParam)) {
       return tabParam;
     }
+    try {
+      const savedTab = localStorage.getItem('flow_studio_active_tab_v71') as WorkspaceTab | null;
+      if (savedTab && ['ideation', 'feeder', 'mediabin', 'synthesizer'].includes(savedTab)) {
+        return savedTab;
+      }
+    } catch {
+      // ignore
+    }
     return 'ideation';
   });
 
@@ -170,6 +191,10 @@ export default function App() {
   const [topology, setTopology] = useState<VideoImportTopology>('per_act');
   const [autoSpeedAlign, setAutoSpeedAlign] = useState<boolean>(true);
   const [videoItems, setVideoItems] = useState<VideoMediaItem[]>([]);
+  const [videoPersistStatus, setVideoPersistStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [persistedVideoCount, setPersistedVideoCount] = useState<number>(0);
+  const [renderedOutputs, setRenderedOutputs] = useState<ProjectRenderedOutputRecord[]>([]);
+  const pendingPersistTasksRef = useRef<number>(0);
   const [narrationItems, setNarrationItems] = useState<AudioMediaItem[]>([]);
   const [bgmItem, setBgmItem] = useState<AudioMediaItem | null>(null);
   const [bgmPartBItem, setBgmPartBItem] = useState<AudioMediaItem | null>(null);
@@ -318,6 +343,137 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('flow_studio_active_tab_v71', activeTab);
+    } catch {
+      // ignore
+    }
+  }, [activeTab]);
+
+  const persistSingleVideoToVaultAndDisk = useCallback(
+    async (
+      projId: string,
+      item: VideoMediaItem,
+      blob: Blob,
+      orderIndex: number,
+      activeTopo: VideoImportTopology,
+      activeSpeedAlign: boolean,
+      replaceByTarget = false
+    ) => {
+      pendingPersistTasksRef.current += 1;
+      setVideoPersistStatus('saving');
+      try {
+        await saveVideoBlobToIdbVault({
+          clipId: item.id,
+          projectId: projId,
+          fileName: item.fileName,
+          mimeType: blob.type || 'video/mp4',
+          naturalDurationSec: item.naturalDurationSec,
+          width: item.width,
+          height: item.height,
+          assignedTargetId: item.assignedTargetId,
+          orderIndex,
+          topology: activeTopo,
+          autoSpeedAlign: activeSpeedAlign,
+          savedAtMs: Date.now(),
+          blob,
+        });
+        const qs = new URLSearchParams({
+          projectId: projId,
+          clipId: item.id,
+          replaceByTarget: replaceByTarget ? '1' : '0',
+          targetId: item.assignedTargetId,
+          fileName: item.fileName,
+          topology: activeTopo,
+          autoSpeedAlign: activeSpeedAlign ? '1' : '0',
+          durationSec: String(item.naturalDurationSec || 8),
+          width: String(item.width || 720),
+          height: String(item.height || 1280),
+        });
+        await fetch(`/api/hub/harvest-cache/save?${qs.toString()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: blob,
+        }).catch(() => {});
+      } finally {
+        pendingPersistTasksRef.current = Math.max(0, pendingPersistTasksRef.current - 1);
+        setPersistedVideoCount(videoItemsRef.current.length);
+        if (pendingPersistTasksRef.current === 0) {
+          setVideoPersistStatus('saved');
+        }
+      }
+    },
+    []
+  );
+
+  const syncCurrentVideosMetaToVaultAndDisk = useCallback(
+    (
+      projId: string,
+      items: VideoMediaItem[],
+      activeTopo: VideoImportTopology,
+      activeSpeedAlign: boolean
+    ) => {
+      const payloadItems = items.map((it) => ({
+        clipId: it.id,
+        assignedTargetId: it.assignedTargetId,
+        fileName: it.fileName,
+      }));
+      void syncProjectVideoMetaInIdbVault(projId, activeTopo, activeSpeedAlign, payloadItems);
+      void fetch('/api/hub/harvest-cache/sync-manifest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: projId,
+          topology: activeTopo,
+          autoSpeedAlign: activeSpeedAlign,
+          items: payloadItems,
+        }),
+      }).catch(() => {});
+      setPersistedVideoCount(items.length);
+      setVideoPersistStatus(items.length > 0 ? 'saved' : 'idle');
+    },
+    []
+  );
+
+  const handleClearProjectVideos = useCallback(() => {
+    const projId = projectRef.current.projectId;
+    setVideoItems((prev) => {
+      prev.forEach((v) => {
+        if (v.objectUrl.startsWith('blob:')) URL.revokeObjectURL(v.objectUrl);
+      });
+      return [];
+    });
+    setPersistedVideoCount(0);
+    setVideoPersistStatus('idle');
+    void clearProjectVideosFromIdbVault(projId);
+    void fetch('/api/hub/harvest-cache/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: projId }),
+    }).catch(() => {});
+  }, []);
+
+  const refreshProjectRenderedOutputs = useCallback(async (targetTitle: string) => {
+    if (!targetTitle) return;
+    try {
+      const resp = await fetch(
+        `/api/hub/project-outputs?title=${encodeURIComponent(targetTitle)}`,
+        { cache: 'no-store' }
+      );
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        outputs?: ProjectRenderedOutputRecord[];
+      };
+      if (data.ok && Array.isArray(data.outputs)) {
+        setRenderedOutputs(data.outputs);
+      }
+    } catch {
+      // Static mode
+    }
+  }, []);
+
+  useEffect(() => {
     saveStoredPresets(presets);
   }, [presets]);
 
@@ -331,6 +487,10 @@ export default function App() {
     if (prevProjectIdRef.current !== project.projectId) {
       prevProjectIdRef.current = project.projectId;
       autoRestoredClipsProjectIdRef.current = '';
+      autoRestoredIdbAudioProjectIdRef.current = '';
+      setRenderedOutputs([]);
+      setPersistedVideoCount(0);
+      setVideoPersistStatus('idle');
       setVideoItems((prev) => {
         prev.forEach((v) => {
           if (v.objectUrl.startsWith('blob:')) URL.revokeObjectURL(v.objectUrl);
@@ -481,83 +641,188 @@ export default function App() {
     return rec;
   }, [bgmItem?.audioBuffer, motifAudioMap]);
 
-  // 素材仓视频管理处理函数
+  // 素材仓视频管理处理函数（v7.1 全路径双保险持久化：任何导入/替换/排序/改绑/删除实时同步本地磁盘与离线仓，F5 刷新绝不丢失）
+  const handleChangeTopologyAndPersist = useCallback(
+    (nextTopo: VideoImportTopology) => {
+      setTopology(nextTopo);
+      if (videoItemsRef.current.length > 0) {
+        syncCurrentVideosMetaToVaultAndDisk(
+          projectRef.current.projectId,
+          videoItemsRef.current,
+          nextTopo,
+          autoSpeedAlign
+        );
+      }
+    },
+    [autoSpeedAlign, syncCurrentVideosMetaToVaultAndDisk]
+  );
+
+  const handleToggleAutoSpeedAlignAndPersist = useCallback(
+    (enabled: boolean) => {
+      setAutoSpeedAlign(enabled);
+      if (videoItemsRef.current.length > 0) {
+        syncCurrentVideosMetaToVaultAndDisk(
+          projectRef.current.projectId,
+          videoItemsRef.current,
+          topology,
+          enabled
+        );
+      }
+    },
+    [syncCurrentVideosMetaToVaultAndDisk, topology]
+  );
+
   const handleAddVideoFiles = useCallback(
     async (files: FileList | File[]) => {
       const arr = Array.from(files).filter((f) => f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/i.test(f.name));
       if (arr.length === 0) return;
+      const activeProjId = project.projectId;
       const uniqueActs = Array.from(new Set(project.shots.map((s) => s.actIndex))).sort((a, b) => a - b);
 
-      const created: VideoMediaItem[] = [];
+      // 若一次拖入文件数恰好达到总分镜数，自动升级为 per_shot 逐镜对位，免手动切换
+      let effectiveTopo = topology;
+      if (
+        videoItems.length === 0 &&
+        arr.length >= project.shots.length &&
+        project.shots.length > uniqueActs.length
+      ) {
+        effectiveTopo = 'per_shot';
+        setTopology('per_shot');
+      }
+
+      const created: Array<{ item: VideoMediaItem; file: File; orderIndex: number }> = [];
+      const stamp = Date.now();
       for (let i = 0; i < arr.length; i++) {
         const file = arr[i];
         const meta = await probeVideoFileMetadata(file);
         const orderIndex = videoItems.length + i;
         let assignedTargetId = 'full';
-        if (topology === 'per_act') {
+        if (effectiveTopo === 'per_act') {
           const targetAct = uniqueActs[orderIndex] ?? uniqueActs[uniqueActs.length - 1] ?? 1;
           assignedTargetId = `act-${targetAct}`;
-        } else if (topology === 'per_shot') {
+        } else if (effectiveTopo === 'per_shot') {
           assignedTargetId = project.shots[orderIndex]?.id || project.shots[0]?.id || 'shot-1';
         }
 
         created.push({
-          id: `vid-${Date.now()}-${i}`,
-          fileName: file.name,
-          objectUrl: meta.objectUrl,
-          naturalDurationSec: meta.durationSec,
-          width: meta.width,
-          height: meta.height,
-          assignedTargetId,
+          item: {
+            id: `vid_${stamp}_${i}`,
+            fileName: file.name,
+            objectUrl: meta.objectUrl,
+            naturalDurationSec: meta.durationSec,
+            width: meta.width,
+            height: meta.height,
+            assignedTargetId,
+          },
+          file,
+          orderIndex,
         });
       }
-      setVideoItems((prev) => [...prev, ...created]);
+      setVideoItems((prev) => [...prev, ...created.map((c) => c.item)]);
+      for (const c of created) {
+        void persistSingleVideoToVaultAndDisk(
+          activeProjId,
+          c.item,
+          c.file,
+          c.orderIndex,
+          effectiveTopo,
+          autoSpeedAlign,
+          false
+        );
+      }
     },
-    [project.shots, topology, videoItems.length]
+    [autoSpeedAlign, persistSingleVideoToVaultAndDisk, project.projectId, project.shots, topology, videoItems.length]
   );
 
-  const handleReorderVideoItem = useCallback((index: number, direction: -1 | 1) => {
-    setVideoItems((prev) => {
-      const target = index + direction;
-      if (target < 0 || target >= prev.length) return prev;
-      const copy = [...prev];
-      const [moved] = copy.splice(index, 1);
-      copy.splice(target, 0, moved);
-      return copy;
-    });
-  }, []);
+  const handleReorderVideoItem = useCallback(
+    (index: number, direction: -1 | 1) => {
+      setVideoItems((prev) => {
+        const target = index + direction;
+        if (target < 0 || target >= prev.length) return prev;
+        const copy = [...prev];
+        const [moved] = copy.splice(index, 1);
+        copy.splice(target, 0, moved);
+        syncCurrentVideosMetaToVaultAndDisk(
+          projectRef.current.projectId,
+          copy,
+          topology,
+          autoSpeedAlign
+        );
+        return copy;
+      });
+    },
+    [autoSpeedAlign, syncCurrentVideosMetaToVaultAndDisk, topology]
+  );
 
-  const handleReplaceVideoItem = useCallback(async (id: string, file: File) => {
-    const meta = await probeVideoFileMetadata(file);
-    setVideoItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        URL.revokeObjectURL(item.objectUrl);
-        return {
-          ...item,
-          fileName: file.name,
-          objectUrl: meta.objectUrl,
-          naturalDurationSec: meta.durationSec,
-          width: meta.width,
-          height: meta.height,
-        };
-      })
-    );
-  }, []);
+  const handleReplaceVideoItem = useCallback(
+    async (id: string, file: File) => {
+      const meta = await probeVideoFileMetadata(file);
+      let updatedItem: VideoMediaItem | null = null;
+      let orderIdx = 0;
+      setVideoItems((prev) =>
+        prev.map((item, idx) => {
+          if (item.id !== id) return item;
+          if (item.objectUrl.startsWith('blob:')) URL.revokeObjectURL(item.objectUrl);
+          orderIdx = idx;
+          updatedItem = {
+            ...item,
+            fileName: file.name,
+            objectUrl: meta.objectUrl,
+            naturalDurationSec: meta.durationSec,
+            width: meta.width,
+            height: meta.height,
+          };
+          return updatedItem;
+        })
+      );
+      if (updatedItem) {
+        void persistSingleVideoToVaultAndDisk(
+          projectRef.current.projectId,
+          updatedItem,
+          file,
+          orderIdx,
+          topology,
+          autoSpeedAlign,
+          false
+        );
+      }
+    },
+    [autoSpeedAlign, persistSingleVideoToVaultAndDisk, topology]
+  );
 
-  const handleAssignVideoTarget = useCallback((id: string, targetId: string) => {
-    setVideoItems((prev) =>
-      prev.map((v) => (v.id === id ? { ...v, assignedTargetId: targetId } : v))
-    );
-  }, []);
+  const handleAssignVideoTarget = useCallback(
+    (id: string, targetId: string) => {
+      setVideoItems((prev) => {
+        const next = prev.map((v) => (v.id === id ? { ...v, assignedTargetId: targetId } : v));
+        syncCurrentVideosMetaToVaultAndDisk(
+          projectRef.current.projectId,
+          next,
+          topology,
+          autoSpeedAlign
+        );
+        return next;
+      });
+    },
+    [autoSpeedAlign, syncCurrentVideosMetaToVaultAndDisk, topology]
+  );
 
-  const handleRemoveVideoItem = useCallback((id: string) => {
-    setVideoItems((prev) => {
-      const target = prev.find((v) => v.id === id);
-      if (target) URL.revokeObjectURL(target.objectUrl);
-      return prev.filter((v) => v.id !== id);
-    });
-  }, []);
+  const handleRemoveVideoItem = useCallback(
+    (id: string) => {
+      setVideoItems((prev) => {
+        const target = prev.find((v) => v.id === id);
+        if (target && target.objectUrl.startsWith('blob:')) URL.revokeObjectURL(target.objectUrl);
+        const next = prev.filter((v) => v.id !== id);
+        syncCurrentVideosMetaToVaultAndDisk(
+          projectRef.current.projectId,
+          next,
+          topology,
+          autoSpeedAlign
+        );
+        return next;
+      });
+    },
+    [autoSpeedAlign, syncCurrentVideosMetaToVaultAndDisk, topology]
+  );
 
   // 旁白与背景配乐管理
   const handleAddNarrationFiles = useCallback(
@@ -588,6 +853,15 @@ export default function App() {
             audioBuffer: decoded.audioBuffer,
           });
         }
+      }
+      if (arr.length === 1) {
+        void saveAudioBlobToIdbVault({
+          projectId: projectRef.current.projectId,
+          role: 'narration_full',
+          fileName: arr[0].name,
+          mimeType: arr[0].type || 'audio/wav',
+          blob: arr[0],
+        });
       }
       const didAutoSplitFull = arr.length === 1 && project.shots.length > 1 && created.length === project.shots.length;
       setNarrationItems((prev) => {
@@ -797,6 +1071,7 @@ export default function App() {
         }
         return next;
       });
+      void removeAudioSlotFromIdbVault(projectRef.current.projectId, 'bgm_motif', motifId);
       if (motifId === 'M1') {
         setBgmItem((prev) => {
           if (prev) URL.revokeObjectURL(prev.objectUrl);
@@ -805,6 +1080,14 @@ export default function App() {
       }
       return;
     }
+    void saveAudioBlobToIdbVault({
+      projectId: projectRef.current.projectId,
+      role: 'bgm_motif',
+      motifId,
+      fileName: file.name,
+      mimeType: file.type || 'audio/mpeg',
+      blob: file,
+    });
     const decoded = await decodeAudioFile(file);
     const created: AudioMediaItem = {
       id: `bgm-motif-${motifId}-${Date.now()}`,
@@ -1374,24 +1657,19 @@ export default function App() {
             height: meta.height,
             assignedTargetId,
           };
-          // 逐幕即时落盘：每传完一幕立即写入素材仓，并同步持久化至本地 output/_harvested_clips/，刷新/重启也不丢片！
+          // 逐幕即时落盘：每传完一幕立即写入素材仓，并双路持久化至本地磁盘与离线仓，刷新/重启绝不丢片！
           if (harvestSessionRef.current.sessionId === activeSessionId) {
             setVideoItems((prev) => upsertHarvestedVideoItem(prev, item));
             const activeTopo = harvestSessionRef.current.topology || 'per_shot';
-            const qs = new URLSearchParams({
-              projectId: projectRef.current.projectId,
-              targetId: assignedTargetId,
-              fileName,
-              topology: activeTopo,
-              durationSec: String(meta.durationSec || fallbackDur),
-              width: String(meta.width || fallbackW),
-              height: String(meta.height || fallbackH),
-            });
-            void fetch(`/api/hub/harvest-cache/save?${qs.toString()}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/octet-stream' },
-              body: blob,
-            }).catch(() => {});
+            void persistSingleVideoToVaultAndDisk(
+              projectRef.current.projectId,
+              item,
+              blob,
+              clipIndex,
+              activeTopo,
+              true,
+              true
+            );
           }
           return item;
         })();
@@ -1543,7 +1821,7 @@ export default function App() {
       setAutoPipelineBanner({
         active: true,
         stage: 'harvesting',
-        message: '已向 Chrome 插件 v6.8 发送防403自动收片指令：正在实时续签唤醒 Google Flow 成片并跨页直传回工作台...',
+        message: `已向 Chrome 插件 v${FLOW_STUDIO_VERSION} 发送防403自动收片指令：正在实时续签唤醒 Google Flow 成片并跨页直传回工作台...`,
       });
       window.postMessage(
         {
@@ -1621,12 +1899,32 @@ export default function App() {
         });
       }
 
+      const activeProjId = projectRef.current.projectId;
+      void clearProjectVideosFromIdbVault(activeProjId);
+      void fetch('/api/hub/harvest-cache/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: activeProjId }),
+      }).catch(() => {});
       setVideoItems((prev) => {
-        prev.forEach((old) => URL.revokeObjectURL(old.objectUrl));
+        prev.forEach((old) => {
+          if (old.objectUrl.startsWith('blob:')) URL.revokeObjectURL(old.objectUrl);
+        });
         return created;
       });
       setTopology(inferredTopo);
       setAutoSpeedAlign(true);
+      for (let i = 0; i < created.length; i++) {
+        void persistSingleVideoToVaultAndDisk(
+          activeProjId,
+          created[i],
+          sortedFiles[i],
+          i,
+          inferredTopo,
+          true,
+          false
+        );
+      }
       if (tryLyriaApiForBgmRef.current) {
         setAutoPipelineBanner({
           active: true,
@@ -1663,6 +1961,7 @@ export default function App() {
         percent: stage === 'done' ? 100 : percent,
       });
       if (stage === 'done') {
+        void refreshProjectRenderedOutputs(projectRef.current.title);
         setAutopilotState((prev) =>
           prev.running || prev.stage === 'exporting_master'
             ? {
@@ -2230,62 +2529,181 @@ export default function App() {
   tryAutoMountProjectAudioRef.current = tryAutoMountProjectAudio;
 
   const autoRestoredClipsProjectIdRef = useRef<string>('');
-  const tryAutoRestoreHarvestedClips = useCallback(async (targetProj: FlowProject) => {
-    if (!targetProj?.projectId) return;
-    if (extBridgeStatus.harvestRunning) return;
-    if (videoItemsRef.current.length > 0) {
-      autoRestoredClipsProjectIdRef.current = targetProj.projectId;
-      return;
-    }
-    if (autoRestoredClipsProjectIdRef.current === targetProj.projectId) return;
-    try {
-      const resp = await fetch(
-        `/api/hub/harvest-cache/list?projectId=${encodeURIComponent(targetProj.projectId)}`,
-        { cache: 'no-store' }
-      );
-      if (!resp.ok) return;
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        hasCache?: boolean;
-        manifest?: {
-          projectId: string;
-          topology: VideoImportTopology;
-          clips: Array<{
-            assignedTargetId: string;
-            fileName: string;
-            storedFile: string;
-            naturalDurationSec: number;
-            width: number;
-            height: number;
-            savedAtMs: number;
-          }>;
-        } | null;
-      };
-      autoRestoredClipsProjectIdRef.current = targetProj.projectId;
-      if (!data.ok || !data.hasCache || !data.manifest || data.manifest.clips.length === 0) {
+  const autoRestoredIdbAudioProjectIdRef = useRef<string>('');
+
+  const tryAutoRestoreIdbFallbackAudios = useCallback(
+    async (targetProj: FlowProject) => {
+      if (!targetProj?.projectId) return;
+      if (autoRestoredIdbAudioProjectIdRef.current === targetProj.projectId) return;
+      autoRestoredIdbAudioProjectIdRef.current = targetProj.projectId;
+      try {
+        const rows = await loadProjectAudiosFromIdbVault(targetProj.projectId);
+        if (rows.length === 0) return;
+        for (const row of rows) {
+          if (projectRef.current.projectId !== targetProj.projectId) return;
+          const file = new File([row.blob], row.fileName, { type: row.mimeType || 'audio/wav' });
+          if (row.role === 'narration_full' && narrationItemsRef.current.length === 0) {
+            const decoded = await decodeAudioFile(file);
+            const activeShots = projectRef.current.shots;
+            if (activeShots.length > 1 && decoded.audioBuffer && decoded.durationSec >= 12) {
+              URL.revokeObjectURL(decoded.objectUrl);
+              const splitItems = splitFullNarrationAudioBufferToShots(
+                decoded.audioBuffer,
+                activeShots,
+                file.name
+              );
+              setNarrationItems(splitItems);
+            } else {
+              setNarrationItems([
+                {
+                  id: `nar-idb-${row.savedAtMs}`,
+                  fileName: file.name,
+                  objectUrl: decoded.objectUrl,
+                  durationSec: decoded.durationSec,
+                  assignedShotId: 'full',
+                  audioBuffer: decoded.audioBuffer,
+                },
+              ]);
+            }
+          } else if (row.role === 'bgm_motif') {
+            const mid = row.motifId || 'M1';
+            if (!motifAudioMapRef.current[mid]) {
+              const decoded = await decodeAudioFile(file);
+              const created: AudioMediaItem = {
+                id: `bgm-idb-${mid}-${row.savedAtMs}`,
+                fileName: file.name,
+                objectUrl: decoded.objectUrl,
+                durationSec: decoded.durationSec,
+                audioBuffer: decoded.audioBuffer,
+              };
+              motifAudioMapRef.current = { ...motifAudioMapRef.current, [mid]: created };
+              setMotifAudioMap((prev) => ({ ...prev, [mid]: created }));
+              if (mid === 'M1') setBgmItem(created);
+              else if (mid === 'M2' || mid === 'M3') setBgmPartBItem(created);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  const tryAutoRestoreHarvestedClips = useCallback(
+    async (targetProj: FlowProject) => {
+      if (!targetProj?.projectId) return;
+      if (extBridgeStatus.harvestRunning) return;
+      if (videoItemsRef.current.length > 0) {
+        autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+        setPersistedVideoCount(videoItemsRef.current.length);
+        setVideoPersistStatus('saved');
         return;
       }
-      if (projectRef.current.projectId !== targetProj.projectId || videoItemsRef.current.length > 0) {
-        return;
+      if (autoRestoredClipsProjectIdRef.current === targetProj.projectId) return;
+
+      // 1. 优先从 Win11 本地中枢 output/_harvested_clips/ 磁盘持久仓零内存开销秒级恢复
+      let restoredFromDiskCount = 0;
+      try {
+        const resp = await fetch(
+          `/api/hub/harvest-cache/list?projectId=${encodeURIComponent(targetProj.projectId)}`,
+          { cache: 'no-store' }
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            ok?: boolean;
+            hasCache?: boolean;
+            manifest?: {
+              projectId: string;
+              topology: VideoImportTopology;
+              autoSpeedAlign?: boolean;
+              clips: Array<{
+                clipId?: string;
+                assignedTargetId: string;
+                fileName: string;
+                storedFile: string;
+                naturalDurationSec: number;
+                width: number;
+                height: number;
+                savedAtMs: number;
+              }>;
+            } | null;
+          };
+          if (
+            data.ok &&
+            data.hasCache &&
+            data.manifest &&
+            data.manifest.clips.length > 0 &&
+            projectRef.current.projectId === targetProj.projectId &&
+            videoItemsRef.current.length === 0
+          ) {
+            const restored: VideoMediaItem[] = data.manifest.clips.map((c, idx) => ({
+              id: c.clipId || `vid_diskcache_${c.savedAtMs}_${idx}`,
+              fileName: c.fileName,
+              objectUrl: `/api/hub/harvest-cache/file?projectId=${encodeURIComponent(
+                targetProj.projectId
+              )}&file=${encodeURIComponent(c.storedFile)}&v=${c.savedAtMs}`,
+              naturalDurationSec: c.naturalDurationSec,
+              width: c.width,
+              height: c.height,
+              assignedTargetId: c.assignedTargetId,
+            }));
+            restoredFromDiskCount = restored.length;
+            autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+            setTopology(data.manifest.topology || 'per_shot');
+            setAutoSpeedAlign(data.manifest.autoSpeedAlign !== false);
+            setVideoItems(restored);
+            setPersistedVideoCount(restored.length);
+            setVideoPersistStatus('saved');
+            return;
+          }
+        }
+      } catch {
+        // Non-hub static mode; fall back to IndexedDB vault below
       }
-      const restored: VideoMediaItem[] = data.manifest.clips.map((c, idx) => ({
-        id: `vid-diskcache-${c.savedAtMs}-${idx}`,
-        fileName: c.fileName,
-        objectUrl: `/api/hub/harvest-cache/file?projectId=${encodeURIComponent(
-          targetProj.projectId
-        )}&file=${encodeURIComponent(c.storedFile)}&v=${c.savedAtMs}`,
-        naturalDurationSec: c.naturalDurationSec,
-        width: c.width,
-        height: c.height,
-        assignedTargetId: c.assignedTargetId,
-      }));
-      setTopology(data.manifest.topology || 'per_shot');
-      setAutoSpeedAlign(true);
-      setVideoItems(restored);
-    } catch {
-      // Non-hub static mode
-    }
-  }, [extBridgeStatus.harvestRunning]);
+
+      // 2. 兜底从浏览器 IndexedDB 离线媒体保险仓恢复（纯前端离线模式同样 F5 刷新不丢片！）
+      if (restoredFromDiskCount === 0) {
+        try {
+          const idbClips = await loadProjectVideosFromIdbVault(targetProj.projectId);
+          autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+          if (
+            idbClips.length > 0 &&
+            projectRef.current.projectId === targetProj.projectId &&
+            videoItemsRef.current.length === 0
+          ) {
+            const restored: VideoMediaItem[] = idbClips
+              .filter((r) => Boolean(r.blob))
+              .map((r) => ({
+                id: r.clipId,
+                fileName: r.fileName,
+                objectUrl: URL.createObjectURL(r.blob!),
+                naturalDurationSec: r.naturalDurationSec,
+                width: r.width,
+                height: r.height,
+                assignedTargetId: r.assignedTargetId,
+              }));
+            if (restored.length > 0) {
+              setTopology(idbClips[0].topology || 'per_shot');
+              setAutoSpeedAlign(idbClips[0].autoSpeedAlign !== false);
+              setVideoItems(restored);
+              setPersistedVideoCount(restored.length);
+              setVideoPersistStatus('saved');
+            }
+          }
+        } catch {
+          autoRestoredClipsProjectIdRef.current = targetProj.projectId;
+        }
+      }
+    },
+    [extBridgeStatus.harvestRunning]
+  );
+
+  // 页面首次挂载或切换工程时立即恢复本地已持久化的分镜视频、手动音轨与已生成成片记录（无需等待 3.2s 轮询！）
+  useEffect(() => {
+    void tryAutoRestoreHarvestedClips(project);
+    void refreshProjectRenderedOutputs(project.title);
+  }, [project, refreshProjectRenderedOutputs, tryAutoRestoreHarvestedClips]);
 
   const refreshWin11HubStatus = useCallback(async () => {
     try {
@@ -2317,6 +2735,9 @@ export default function App() {
       if (lastPulledHubSeqRef.current === -1) {
         lastPulledHubSeqRef.current = seq;
         await tryAutoMountProjectAudio(projectRef.current, false);
+        await tryAutoRestoreIdbFallbackAudios(projectRef.current);
+        await tryAutoRestoreHarvestedClips(projectRef.current);
+        await refreshProjectRenderedOutputs(projectRef.current.title);
       } else if (seq > lastPulledHubSeqRef.current) {
         lastPulledHubSeqRef.current = seq;
         const pullResp = await fetch('/api/hub/pull-blueprint');
@@ -2349,12 +2770,23 @@ export default function App() {
         }
       } else {
         await tryAutoMountProjectAudio(projectRef.current, false);
+        await tryAutoRestoreIdbFallbackAudios(projectRef.current);
         await tryAutoRestoreHarvestedClips(projectRef.current);
+        await refreshProjectRenderedOutputs(projectRef.current.title);
       }
     } catch {
-      // Running in static/non-hub environment
+      // Running in static/non-hub environment: still restore IndexedDB offline media vault!
+      await tryAutoRestoreIdbFallbackAudios(projectRef.current);
+      await tryAutoRestoreHarvestedClips(projectRef.current);
     }
-  }, [applyFullBlueprintProject, handleSynthesizeChineseVoiceover, tryAutoMountProjectAudio, tryAutoRestoreHarvestedClips]);
+  }, [
+    applyFullBlueprintProject,
+    handleSynthesizeChineseVoiceover,
+    refreshProjectRenderedOutputs,
+    tryAutoMountProjectAudio,
+    tryAutoRestoreHarvestedClips,
+    tryAutoRestoreIdbFallbackAudios,
+  ]);
 
   useEffect(() => {
     refreshWin11HubStatus();
@@ -2448,13 +2880,23 @@ export default function App() {
     [handleAddVideoFiles, handleSetBgmPartBFile, handleSetMotifAudioFile]
   );
 
+  const handleOpenHubOutputPath = useCallback(
+    (specificPath?: string) => {
+      fetch('/api/hub/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'output',
+          targetPath: specificPath || win11HubStatus.outputRootDir,
+        }),
+      }).catch(() => {});
+    },
+    [win11HubStatus.outputRootDir]
+  );
+
   const handleOpenHubOutputFolder = useCallback(() => {
-    fetch('/api/hub/open-folder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'output', targetPath: win11HubStatus.outputRootDir }),
-    }).catch(() => {});
-  }, [win11HubStatus.outputRootDir]);
+    handleOpenHubOutputPath(renderedOutputs[0]?.mp4Path || win11HubStatus.outputRootDir);
+  }, [handleOpenHubOutputPath, renderedOutputs, win11HubStatus.outputRootDir]);
 
   const handleOpenHubAutoAudioFolder = useCallback(() => {
     fetch('/api/hub/open-folder', {
@@ -2489,22 +2931,70 @@ export default function App() {
       setAutoPipelineBanner({
         active: true,
         stage: 'done',
-        message: '💬 已通过 v6.8 浏览器插件将当前工程状态回填至 Gemini 聊天输入框！',
+        message: `💬 已通过 v${FLOW_STUDIO_VERSION} 浏览器插件将当前工程状态回填至 Gemini 聊天输入框！`,
       });
     } else {
       navigator.clipboard.writeText(reportText).catch(() => {});
       setAutoPipelineBanner({
         active: true,
         stage: 'done',
-        message: '已复制当前工程状态简报到剪贴板（安装/刷新 v6.8 扩展后支持一键跨页自动填入 Gemini 聊天框）！',
+        message: `已复制当前工程状态简报到剪贴板（安装/刷新 v${FLOW_STUDIO_VERSION} 扩展后支持一键跨页自动填入 Gemini 聊天框）！`,
       });
     }
   }, [extBridgeStatus.connected, win11HubStatus.ffmpegAvailable, win11HubStatus.preferredEncoder]);
+
+  const boundShotVideoCount = useMemo(
+    () => alignmentPlans.filter((p) => p.hasRealVideo).length,
+    [alignmentPlans]
+  );
+
+  const navTabBadges = useMemo<Partial<Record<WorkspaceTab, NavTabStatusBadge>>>(() => {
+    const total = project.shots.length;
+    const isAllVid = total > 0 && boundShotVideoCount >= total;
+    const hasVoice = narrationItems.length > 0;
+    return {
+      ideation: { text: `${total}镜`, tone: 'emerald' },
+      feeder: extBridgeStatus.harvestRunning
+        ? { text: '收片中', tone: 'blue' }
+        : extBridgeStatus.connected
+        ? { text: '已连', tone: 'emerald' }
+        : undefined,
+      mediabin: isAllVid && hasVoice
+        ? { text: `${boundShotVideoCount}/${total} ✓`, tone: 'emerald' }
+        : boundShotVideoCount > 0 || hasVoice
+        ? { text: `${boundShotVideoCount}/${total}`, tone: 'amber' }
+        : { text: `0/${total}`, tone: 'slate' },
+      synthesizer:
+        autoPipelineBanner.stage === 'synthesizing'
+          ? {
+              text:
+                typeof autoPipelineBanner.percent === 'number'
+                  ? `${Math.round(autoPipelineBanner.percent)}%`
+                  : '合成中',
+              tone: 'blue',
+            }
+          : renderedOutputs.length > 0
+          ? { text: '已出片', tone: 'emerald' }
+          : isAllVid && hasVoice
+          ? { text: '可出片', tone: 'blue' }
+          : undefined,
+    };
+  }, [
+    autoPipelineBanner.percent,
+    autoPipelineBanner.stage,
+    boundShotVideoCount,
+    extBridgeStatus.connected,
+    extBridgeStatus.harvestRunning,
+    narrationItems.length,
+    project.shots.length,
+    renderedOutputs.length,
+  ]);
 
   return (
     <div id="studio-top" className="min-h-screen flex flex-col bg-[#0B0E14] text-[#E5E9F0]">
       <TopHeader
         activeTab={activeTab}
+        tabBadges={navTabBadges}
         onSelectTab={setActiveTab}
         onQuickJumpExport={() => setActiveTab('synthesizer')}
         win11HubStatus={win11HubStatus}
@@ -2513,6 +3003,33 @@ export default function App() {
         onOpenOutputFolder={handleOpenHubOutputFolder}
         onOpenAutoAudioFolder={handleOpenHubAutoAudioFolder}
         onReportToGemini={handleReportStatusToGemini}
+      />
+
+      <ProjectPipelineCommandBar
+        project={project}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        topology={topology}
+        videoItems={videoItems}
+        narrationItems={narrationItems}
+        bgmItem={bgmItem}
+        motifAudioMap={motifAudioMap}
+        effectiveBgmPlan={effectiveBgmPlan}
+        alignmentPlans={alignmentPlans}
+        audioMix={currentAudioMix}
+        ttsStatus={ttsStatus}
+        extBridgeStatus={extBridgeStatus}
+        win11HubStatus={win11HubStatus}
+        pipelineStage={autoPipelineBanner.stage}
+        pipelinePercent={autoPipelineBanner.percent}
+        videoPersistStatus={videoPersistStatus}
+        persistedVideoCount={persistedVideoCount}
+        renderedOutputs={renderedOutputs}
+        onClearProjectVideos={handleClearProjectVideos}
+        onRescanProjectAudio={() => {
+          void tryAutoMountProjectAudio(projectRef.current, true);
+        }}
+        onOpenOutputPath={handleOpenHubOutputPath}
       />
 
       {autoPipelineBanner.active && (
@@ -2626,8 +3143,8 @@ export default function App() {
             onUpdateTtsConfig={handleUpdateTtsConfig}
             onPreviewTtsVoice={handlePreviewTtsVoice}
             onSynthesizeChineseVoiceover={handleSynthesizeChineseVoiceover}
-            onChangeTopology={setTopology}
-            onToggleAutoSpeedAlign={setAutoSpeedAlign}
+            onChangeTopology={handleChangeTopologyAndPersist}
+            onToggleAutoSpeedAlign={handleToggleAutoSpeedAlignAndPersist}
             onAddVideoFiles={handleAddVideoFiles}
             onReorderVideoItem={handleReorderVideoItem}
             onReplaceVideoItem={handleReplaceVideoItem}

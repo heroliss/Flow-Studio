@@ -3,8 +3,14 @@ import React, { useState } from 'react';
 import { FolderOpen, Download, MessageSquareShare, RefreshCw, Cpu, Music } from 'lucide-react';
 import { Win11HubStatus, WorkspaceTab } from '../types/studio';
 
+export interface NavTabStatusBadge {
+  text: string;
+  tone: 'emerald' | 'amber' | 'blue' | 'slate';
+}
+
 interface TopHeaderProps {
   activeTab: WorkspaceTab;
+  tabBadges?: Partial<Record<WorkspaceTab, NavTabStatusBadge>>;
   onSelectTab: (tab: WorkspaceTab) => void;
   onQuickJumpExport: () => void;
   win11HubStatus?: Win11HubStatus;
@@ -27,6 +33,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
   activeTab,
+  tabBadges,
   onSelectTab,
   onQuickJumpExport,
   win11HubStatus,
@@ -110,7 +117,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {item.label}
+              <span className="inline-flex items-center gap-1.5">
+                <span>{item.label}</span>
+                {tabBadges?.[item.id] && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[10px] font-mono border ${
+                      tabBadges[item.id]!.tone === 'emerald'
+                        ? 'bg-emerald-950/75 border-emerald-500/40 text-emerald-300'
+                        : tabBadges[item.id]!.tone === 'blue'
+                        ? 'bg-blue-950/75 border-blue-400/50 text-blue-200'
+                        : tabBadges[item.id]!.tone === 'amber'
+                        ? 'bg-amber-950/75 border-amber-500/40 text-amber-300'
+                        : 'bg-slate-800/80 border-slate-600/45 text-slate-300'
+                    }`}
+                  >
+                    {tabBadges[item.id]!.text}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}

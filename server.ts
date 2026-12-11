@@ -22,9 +22,12 @@ import {
   cancelFfmpegRenderJob,
   getFfmpegRenderJobStatus,
   renderMasterMp4WithLocalFfmpeg,
+  clearHarvestedClipsDiskCache,
   listHarvestedClipsFromDiskCache,
   resolveHarvestedClipDiskPath,
   saveHarvestedClipToDiskCache,
+  scanProjectRenderedOutputs,
+  syncHarvestedClipsManifestInDiskCache,
   saveTempUploadedBuffer,
   scanRecentDownloadsMedia,
   startFfmpegMasterRenderJob,
@@ -37,9 +40,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const APP_VERSION: string = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')) as { version?: string };
-    return String(pkg.version || '7.0.3');
+    return String(pkg.version || '7.1.0');
   } catch {
-    return '7.0.3';
+    return '7.1.0';
   }
 })();
 const DISK_CACHE_DIR = path.join(os.tmpdir(), 'flow-studio-tts-cache-v3');
@@ -544,12 +547,15 @@ async function startServer(): Promise<void> {
           return;
         }
         const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+        const clipId = typeof req.query.clipId === 'string' ? req.query.clipId.trim() : '';
+        const replaceByTarget = req.query.replaceByTarget === '1';
         const targetId = typeof req.query.targetId === 'string' ? req.query.targetId.trim() : '';
         const fileName = typeof req.query.fileName === 'string' ? req.query.fileName.trim() : '';
         const topologyRaw = typeof req.query.topology === 'string' ? req.query.topology.trim() : 'per_shot';
         const topology = (
-          topologyRaw === 'per_act' || topologyRaw === 'full_single' ? topologyRaw : 'per_shot'
-        ) as 'per_act' | 'per_shot' | 'full_single';
+          topologyRaw === 'per_act' || topologyRaw === 'single_full' ? topologyRaw : 'per_shot'
+        ) as 'per_act' | 'per_shot' | 'single_full';
+        const autoSpeedAlign = req.query.autoSpeedAlign !== '0';
         const durationSec = Number(req.query.durationSec) || 8;
         const width = Number(req.query.width) || 720;
         const height = Number(req.query.height) || 1280;
@@ -559,9 +565,12 @@ async function startServer(): Promise<void> {
         }
         const saved = saveHarvestedClipToDiskCache(__dirname, {
           projectId,
+          clipId: clipId || undefined,
+          replaceByTarget,
           assignedTargetId: targetId,
           fileName,
           topology,
+          autoSpeedAlign,
           naturalDurationSec: durationSec,
           width,
           height,
@@ -623,6 +632,43 @@ async function startServer(): Promise<void> {
     }
     res.sendFile(foundPath);
   });
+
+  app.post('/api/hub/harvest-cache/sync-manifest', (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      projectId?: string;
+      topology?: 'per_act' | 'per_shot' | 'single_full';
+      autoSpeedAlign?: boolean;
+      items?: Array<{ clipId: string; assignedTargetId: string; fileName?: string }>;
+    };
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    if (!projectId) {
+      res.status(400).json({ ok: false, error: '缺少 projectId' });
+      return;
+    }
+    const topology =
+      body.topology === 'per_act' || body.topology === 'single_full' ? body.topology : 'per_shot';
+    const manifest = syncHarvestedClipsManifestInDiskCache(__dirname, {
+      projectId,
+      topology,
+      autoSpeedAlign: body.autoSpeedAlign,
+      items: Array.isArray(body.items) ? body.items : [],
+    });
+    res.status(200).json({ ok: true, manifest });
+  });
+
+  app.post('/api/hub/harvest-cache/clear', (req: Request, res: Response) => {
+    const body = (req.body || {}) as { projectId?: string };
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    const cleared = clearHarvestedClipsDiskCache(__dirname, projectId);
+    res.status(200).json({ ok: true, cleared });
+  });
+
+  app.get('/api/hub/project-outputs', (req: Request, res: Response) => {
+    const title = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+    const outputs = scanProjectRenderedOutputs(__dirname, title, 5);
+    res.status(200).json({ ok: true, outputs });
+  });
+
 
   // 接收来自 Gemini 聊天页面（通过 v5.0 浏览器扩展一键接单推送）的全案制片蓝图 JSON
   app.post('/api/hub/push-blueprint', (req: Request, res: Response) => {

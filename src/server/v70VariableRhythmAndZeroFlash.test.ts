@@ -19,8 +19,11 @@ import {
   getFfmpegRenderJobStatus,
   listHarvestedClipsFromDiskCache,
   matchProjectAudioFiles,
+  clearHarvestedClipsDiskCache,
   resolveHarvestedClipDiskPath,
   saveHarvestedClipToDiskCache,
+  scanProjectRenderedOutputs,
+  syncHarvestedClipsManifestInDiskCache,
   saveTempUploadedBuffer,
   startFfmpegMasterRenderJob,
 } from './win11FfmpegHub';
@@ -456,7 +459,7 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
     version: string;
   };
-  assert.equal(pkg.version, '7.0.3');
+  assert.equal(pkg.version, '7.1.0');
   assert.equal(FLOW_STUDIO_VERSION, pkg.version);
 
   // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
@@ -550,6 +553,121 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
       resolveHarvestedClipDiskPath(tmpProjectRoot, 'proj-v70-hemostasis-300s-9x16', 'manifest.json'),
       null
     );
+  } finally {
+    fs.rmSync(tmpProjectRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('v7.1.0 full-lifecycle media persistence (manual upload clipId, reorder, target reassign, single delete, explicit clear) & rendered MP4 output discovery across F5 reloads', () => {
+  const tmpProjectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-v710-persist-'));
+  try {
+    const projId = 'proj-v71-refresh-proof';
+    // 1. Simulate manual drag-and-drop of 3 local video clips with distinct clipIds
+    saveHarvestedClipToDiskCache(tmpProjectRoot, {
+      projectId: projId,
+      clipId: 'vid_1000_0',
+      replaceByTarget: false,
+      assignedTargetId: 'shot-01',
+      fileName: 'Local_Clip_A.mp4',
+      topology: 'per_shot',
+      autoSpeedAlign: true,
+      naturalDurationSec: 8,
+      width: 720,
+      height: 1280,
+      buffer: Buffer.alloc(160, 0x11),
+    });
+    saveHarvestedClipToDiskCache(tmpProjectRoot, {
+      projectId: projId,
+      clipId: 'vid_1000_1',
+      replaceByTarget: false,
+      assignedTargetId: 'shot-02',
+      fileName: 'Local_Clip_B.mp4',
+      topology: 'per_shot',
+      autoSpeedAlign: true,
+      naturalDurationSec: 8,
+      width: 720,
+      height: 1280,
+      buffer: Buffer.alloc(200, 0x22),
+    });
+    saveHarvestedClipToDiskCache(tmpProjectRoot, {
+      projectId: projId,
+      clipId: 'vid_1000_2',
+      replaceByTarget: false,
+      assignedTargetId: 'shot-03',
+      fileName: 'Local_Clip_C.mp4',
+      topology: 'per_shot',
+      autoSpeedAlign: true,
+      naturalDurationSec: 8,
+      width: 720,
+      height: 1280,
+      buffer: Buffer.alloc(240, 0x33),
+    });
+
+    // 2. Simulate user reordering B before A, re-binding B -> shot-01 & A -> shot-02, and deleting C!
+    const synced = syncHarvestedClipsManifestInDiskCache(tmpProjectRoot, {
+      projectId: projId,
+      topology: 'per_shot',
+      autoSpeedAlign: false,
+      items: [
+        { clipId: 'vid_1000_1', assignedTargetId: 'shot-01', fileName: 'Local_Clip_B.mp4' },
+        { clipId: 'vid_1000_0', assignedTargetId: 'shot-02', fileName: 'Local_Clip_A.mp4' },
+      ],
+    });
+    assert.ok(synced, 'Synced manifest should be persisted');
+    assert.equal(synced!.clips.length, 2, 'Deleted clip C must be removed from manifest');
+    assert.equal(synced!.autoSpeedAlign, false, 'Updated autoSpeedAlign must persist');
+    assert.equal(synced!.clips[0].clipId, 'vid_1000_1');
+    assert.equal(synced!.clips[0].assignedTargetId, 'shot-01');
+    assert.equal(synced!.clips[1].clipId, 'vid_1000_0');
+    assert.equal(synced!.clips[1].assignedTargetId, 'shot-02');
+
+    // Verify orphaned C binary file was garbage-collected on disk
+    assert.equal(
+      resolveHarvestedClipDiskPath(tmpProjectRoot, projId, 'vid_1000_2.mp4'),
+      null,
+      'Deleted clip C binary file must be cleaned from disk cache'
+    );
+
+    // Simulate F5 reload reading back from disk
+    const reloaded = listHarvestedClipsFromDiskCache(tmpProjectRoot, projId);
+    assert.ok(reloaded);
+    assert.equal(reloaded!.clips.length, 2);
+    assert.equal(reloaded!.clips[0].fileName, 'Local_Clip_B.mp4');
+
+    // 3. Verify scanProjectRenderedOutputs discovers rendered Master MP4 versions for the active project
+    const title = '皮肤划破后的黄金300秒：百亿血小板、纤维蛋白结网与血管重塑工程';
+    const outDir1 = path.join(
+      tmpProjectRoot,
+      'output',
+      '20261212_010000_皮肤划破后的黄金300秒_百亿血小板_纤维蛋白结网与血管重塑工程'
+    );
+    const outDir2 = path.join(
+      tmpProjectRoot,
+      'output',
+      '20261212_011500_皮肤划破后的黄金300秒_百亿血小板_纤维蛋白结网与血管重塑工程'
+    );
+    const unrelatedDir = path.join(tmpProjectRoot, 'output', '20261212_011000_人体免疫史诗');
+    fs.mkdirSync(outDir1, { recursive: true });
+    fs.mkdirSync(outDir2, { recursive: true });
+    fs.mkdirSync(unrelatedDir, { recursive: true });
+
+    const mp4V1 = path.join(outDir1, '黄金300秒_v1_720p_Master.mp4');
+    const mp4V2 = path.join(outDir2, '黄金300秒_v2_降人声_720p_Master.mp4');
+    fs.writeFileSync(mp4V1, Buffer.alloc(4096, 0xaa));
+    fs.utimesSync(mp4V1, new Date(1700000000000), new Date(1700000000000));
+    fs.writeFileSync(mp4V2, Buffer.alloc(8192, 0xbb));
+    fs.utimesSync(mp4V2, new Date(1700000600000), new Date(1700000600000));
+    fs.writeFileSync(path.join(unrelatedDir, '免疫_Master.mp4'), Buffer.alloc(4096, 0xcc));
+
+    const foundOutputs = scanProjectRenderedOutputs(tmpProjectRoot, title, 5);
+    assert.equal(foundOutputs.length, 2, 'Must find both rendered versions and ignore unrelated projects');
+    assert.equal(foundOutputs[0].fileName, '黄金300秒_v2_降人声_720p_Master.mp4', 'Newest render must be first');
+    assert.equal(foundOutputs[1].fileName, '黄金300秒_v1_720p_Master.mp4');
+
+    // 4. Verify explicit clear removes project video cache
+    assert.equal(clearHarvestedClipsDiskCache(tmpProjectRoot, projId), true);
+    assert.equal(listHarvestedClipsFromDiskCache(tmpProjectRoot, projId), null);
   } finally {
     fs.rmSync(tmpProjectRoot, { recursive: true, force: true });
   }

@@ -1334,12 +1334,13 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
         if (!vItem.objectUrl.includes('/api/hub/harvest-cache/file') && vItem.assignedTargetId) {
           const qs = new URLSearchParams({
             projectId: project.projectId,
+            clipId: vItem.id,
             targetId: vItem.assignedTargetId,
             fileName: vItem.fileName,
             topology: vItem.assignedTargetId.startsWith('act-')
               ? 'per_act'
               : vItem.assignedTargetId === 'full'
-              ? 'full_single'
+              ? 'single_full'
               : 'per_shot',
             durationSec: String(vItem.naturalDurationSec || 8),
             width: String(vItem.width || 720),
