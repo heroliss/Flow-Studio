@@ -222,6 +222,8 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
   subtitlesRef.current = subtitles;
   const totalDurationSecRef = useRef<number>(totalDurationSec);
   totalDurationSecRef.current = totalDurationSec;
+  const audioMixRef = useRef<AudioMixPreset>(audioMix);
+  audioMixRef.current = audioMix;
   const unmountedRef = useRef(false);
   const activeRenderJobIdRef = useRef<string | null>(null);
   const renderAbortFlagRef = useRef(false);
@@ -982,7 +984,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
       const wavBlob = await renderMixedMasterWavBlob({
         durationSec: totalDurationSecRef.current,
         subtitles: subtitlesRef.current,
-        mixPreset: audioMix,
+        mixPreset: audioMixRef.current,
         narrationItems: narrationItemsRef.current,
         alignmentPlans: alignmentPlansRef.current,
         resolvedBgmSegments,
@@ -1260,10 +1262,11 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
         `正在离线合成 ${activeTotal.toFixed(1)}s 44.1kHz 立体声旁白 + 四阶配乐混音母带 WAV...`,
         true
       );
+      const liveMix = audioMixRef.current;
       const wavBlob = await renderMixedMasterWavBlob({
         durationSec: activeTotal,
         subtitles: subtitlesRef.current,
-        mixPreset: audioMix,
+        mixPreset: liveMix,
         narrationItems: narrationItemsRef.current,
         alignmentPlans: alignmentPlansRef.current,
         resolvedBgmSegments,
@@ -1331,7 +1334,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
       const resolvedRes = resolveOutputDimensions();
       const targetW = resolvedRes.width;
       const targetH = resolvedRes.height;
-      const sfxVolPct = audioMix.nativeVideoSfxVolumePercent ?? 100;
+      const sfxVolPct = liveMix.nativeVideoSfxVolumePercent ?? 100;
 
       // 阶段 3/5 (25% -> 35%)：非阻塞分批渲染高清透明花字与动态字幕 PNG 序列
       appendLocalLog(

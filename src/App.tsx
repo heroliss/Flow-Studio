@@ -1139,8 +1139,12 @@ export default function App() {
     [currentTitleSubtitle.id]
   );
 
+  // v6.9 记录用户在「04. 合成监视器与导出」手动精调过的混音工程 ID，防止全自动流程或同工程蓝图同步覆盖用户预设音量
+  const userTunedAudioMixProjectIdRef = useRef<string>('');
+
   const patchCurrentAudioMix = useCallback(
     (patch: Partial<AudioMixPreset>) => {
+      userTunedAudioMixProjectIdRef.current = projectRef.current.projectId;
       setPresets((prev) => ({
         ...prev,
         audioMixes: prev.audioMixes.map((m) =>
@@ -1366,6 +1370,17 @@ export default function App() {
           .then(async (importedItems) => {
             setExtBridgeStatus((prev) => ({ ...prev, harvestRunning: false }));
             if (importedItems.length === 0 && videoItemsRef.current.length === 0) {
+              setAutopilotState((prev) =>
+                prev.running
+                  ? {
+                      ...prev,
+                      running: false,
+                      stage: 'error',
+                      message: '跨页收片未收到有效视频数据，已复位待命',
+                      error: '请确认 Google Flow 页面已生成成片后再试。',
+                    }
+                  : prev
+              );
               setAutoPipelineBanner({
                 active: true,
                 stage: 'error',
@@ -1437,6 +1452,17 @@ export default function App() {
           savedSoFar > 0 && !baseErr.includes('已保存')
             ? `（已自动在素材仓保存前 ${savedSoFar} 条分幕，再次点击一键收片将直接断点补传剩余分幕）`
             : '';
+        setAutopilotState((prev) =>
+          prev.running
+            ? {
+                ...prev,
+                running: false,
+                stage: 'error',
+                message: '自动收片暂未检出可用成片，已复位待命',
+                error: `${baseErr}${savedSuffix}`,
+              }
+            : prev
+        );
         setAutoPipelineBanner({
           active: true,
           stage: 'error',
@@ -1711,11 +1737,26 @@ export default function App() {
             ...(rp.titleSkin ? { titleSkin: rp.titleSkin } : {}),
           });
         }
-        if (rp.bgmBaseGainDb !== undefined || rp.duckingDepthDb !== undefined) {
-          patchCurrentAudioMix({
-            ...(rp.bgmBaseGainDb !== undefined ? { bgmBaseGainDb: rp.bgmBaseGainDb } : {}),
-            ...(rp.duckingDepthDb !== undefined ? { duckingDepthDb: rp.duckingDepthDb } : {}),
-          });
+        const userAlreadyTunedThisProj =
+          !isDiffProj && userTunedAudioMixProjectIdRef.current === enriched.projectId;
+        if (
+          !userAlreadyTunedThisProj &&
+          (rp.bgmBaseGainDb !== undefined || rp.duckingDepthDb !== undefined)
+        ) {
+          setPresets((prev) => ({
+            ...prev,
+            audioMixes: prev.audioMixes.map((m) =>
+              m.id === currentAudioMix.id
+                ? {
+                    ...m,
+                    ...(rp.bgmBaseGainDb !== undefined ? { bgmBaseGainDb: rp.bgmBaseGainDb } : {}),
+                    ...(rp.duckingDepthDb !== undefined
+                      ? { duckingDepthDb: rp.duckingDepthDb, duckingEnabled: rp.duckingDepthDb > 0.1 }
+                      : {}),
+                  }
+                : m
+            ),
+          }));
         }
       }
     },

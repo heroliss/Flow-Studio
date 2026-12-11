@@ -187,7 +187,7 @@ export function getHubAutoAudioDir(projectRootDir: string): string {
         guidePath,
         [
           '====================================================================',
-          ' Flow Studio v6.8 · 音轨自动挂载专属热目录 (auto_audio/)',
+          ' Flow Studio v6.9 · 音轨自动挂载专属热目录 (auto_audio/)',
           '====================================================================',
           '1. 全自动零手动挂载：',
           '   - 从 Gemini 聊天框直接点击下载配音 (.wav) 与配乐 (.mp3) 到浏览器默认 Downloads 目录，',
@@ -1169,7 +1169,7 @@ export interface ProbedMediaStreamInfo {
 }
 
 /**
- * v6.8 当系统未将 ffprobe.exe 加入 PATH 或 Windows Defender 扫描锁导致 ffprobe 超时时，
+ * v6.9 当系统未将 ffprobe.exe 加入 PATH 或 Windows Defender 扫描锁导致 ffprobe 超时时，
  * 直接解析 `ffmpeg -hide_banner -i <file>` 输出的 stderr 元信息，确保源时长、原生帧率与原生音轨 100% 精准识别！
  */
 export function parseFfmpegStderrMediaInfo(stderrText: string): ProbedMediaStreamInfo {
@@ -1365,7 +1365,7 @@ interface ActiveOverlayWindow {
 }
 
 /**
- * v6.8 提取去重后的非空 RGBA PNG 透明字幕/标题时间窗并合并相邻重复帧，
+ * v6.9 提取去重后的非空 RGBA PNG 透明字幕/标题时间窗并合并相邻重复帧，
  * 供各分镜按局部时间轴单帧直叠（彻底绕过 FFmpeg 7.x overlay_timeline.ffconcat 多图序列分离器开销与死锁隐患！）
  */
 function extractActiveOverlayWindows(
@@ -1524,7 +1524,7 @@ export function startFfmpegMasterRenderJob(
   }
   renderJobsMap.set(jobId, rec);
   latestRenderJobId = jobId;
-  pushJobLog(rec, `🚀 启动本地压制作业 ${jobId}（共 ${totalClips} 镜 · 目标时长 ${totalDur.toFixed(2)}s · v6.8 零死锁管线）`);
+  pushJobLog(rec, `🚀 启动本地压制作业 ${jobId}（共 ${totalClips} 镜 · 目标时长 ${totalDur.toFixed(2)}s · v6.9 零死锁管线）`);
 
   void renderMasterMp4WithLocalFfmpeg(projectRootDir, req, rec)
     .then((result) => {
@@ -1554,7 +1554,7 @@ export function startFfmpegMasterRenderJob(
 
 /**
  * Win11 本地原生硬件加速 FFmpeg H.264 MP4 母带合成主引擎
- * v6.8 根治 FFmpeg 7.1.1 调度器死锁架构：
+ * v6.9 根治 FFmpeg 7.1.1 调度器死锁架构：
  * 1) 100% 移除 FFmpeg 7.x 存在上游死锁缺陷的滤镜（用 -stream_loop -1 + 精确采样静音底轨替代）；
  * 2) 阶段 4 直接在每个分镜切片上单帧直叠对应时间窗的 RGBA 标题/字幕图层，并用 GPU (h264_nvenc) 一次性编码为 CFR .mov (H.264 -bf 0 + 无损 48kHz PCM)；
  * 3) 阶段 5 采用 `-c:v copy` 毫秒级流拷贝视频轨 + 三轨满幅混音 (100% 原声旁白 + 100% 四阶配乐 + 100% Flow 原生立体声音效)，全程输出 `-progress pipe:1` 帧级实时遥测！
@@ -1652,7 +1652,74 @@ export async function renderMasterMp4WithLocalFfmpeg(
     // 3. 提取去重后的非空 RGBA PNG 字幕与章节标题时间窗
     const activeOverlays = extractActiveOverlayWindows(workDir, req.overlayIntervals);
 
-    // 阶段 4/5 (36% -> 88%)：零死锁分镜标准化 + 分镜级单帧字幕直烧 + GPU 硬件直编 CFR .mov (H.264 + 48kHz PCM)
+    // 3.5 v6.9 预解析全部分镜源视频参数，构建「零死锁分镜级 0.25s 光学叠化转场 + 跨章呼吸黑场 + 环境音效微淡入淡出」网格：
+    //     - 同章相邻分镜：在第 i 镜末尾 6 帧 (0.25s) 叠加第 i+1 镜起始 6 帧 Alpha 光学渐显，且第 i+1 镜自动从 +0.25s*rate 处无缝接续动作，
+    //       既保持单镜独立编码 + `-c:v copy` 秒级总装 + 严格 0 帧时长漂移，又彻底消除生硬跳切！
+    //     - 跨章转折点 & 片头片尾（当单镜 >=2.2s 时）：施加 0.26s 纪录片呼吸淡出/淡入，精准贴合四阶配乐转折！
+    const dissolveFrames = Math.max(4, Math.round(fps * 0.25));
+    const dissolveDurSec = dissolveFrames / fps;
+
+    interface ResolvedSegSourceMeta {
+      srcVideoPath: string | null;
+      srcTotalDur: number;
+      hasUsableSourceAudio: boolean;
+      rate: number;
+      needRate: boolean;
+      baseStartOffset: number;
+    }
+
+    const resolvedSources: ResolvedSegSourceMeta[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const srcVideoPath = seg.videoTempId ? resolveTempUploadedPath(seg.videoTempId) : null;
+      if (srcVideoPath) {
+        const srcInfo =
+          streamInfoCache.get(srcVideoPath) || (await probeMediaStreamInfo(srcVideoPath));
+        streamInfoCache.set(srcVideoPath, srcInfo);
+        const srcTotalDur = srcInfo.durationSec;
+        const hasUsableSourceAudio = Boolean(srcInfo.hasAudio && sfxLinearGain > 0.001);
+        const rate = Math.max(0.5, Math.min(2.0, Number(seg.playbackRate) || 1));
+        const needRate = Math.abs(rate - 1.0) >= 0.005;
+        const baseStartOffset = Math.max(
+          0,
+          srcTotalDur > 0.4
+            ? Math.min(Number(seg.videoOffsetInFileSec) || 0, Math.max(0, srcTotalDur - 0.25))
+            : Number(seg.videoOffsetInFileSec) || 0
+        );
+        resolvedSources.push({
+          srcVideoPath,
+          srcTotalDur,
+          hasUsableSourceAudio,
+          rate,
+          needRate,
+          baseStartOffset,
+        });
+      } else {
+        resolvedSources.push({
+          srcVideoPath: null,
+          srcTotalDur: 0,
+          hasUsableSourceAudio: false,
+          rate: 1.0,
+          needRate: false,
+          baseStartOffset: 0,
+        });
+      }
+    }
+
+    const canDissolveToNext: boolean[] = segments.map((seg, i) => {
+      if (i >= segments.length - 1) return false;
+      const nextSeg = segments[i + 1];
+      const sameAct = (seg.actIndex || 1) === (nextSeg.actIndex || 1);
+      return Boolean(
+        sameAct &&
+        resolvedSources[i].srcVideoPath &&
+        resolvedSources[i + 1].srcVideoPath &&
+        segmentGrid[i].exactSegDur >= 1.1 &&
+        segmentGrid[i + 1].exactSegDur >= 1.1
+      );
+    });
+
+    // 阶段 4/5 (36% -> 88%)：零死锁分镜标准化 + 电影级光学柔切转场 + 分镜级单帧字幕直烧 + GPU 硬件直编 CFR .mov
     const normalizedSegPaths = new Array<string>(segments.length);
     const segProgressSec = new Float64Array(segments.length);
     const segFramesDone = new Int32Array(segments.length);
@@ -1675,7 +1742,7 @@ export async function renderMasterMp4WithLocalFfmpeg(
       const dispShotNum = segments[activeClipIdx]?.globalIndex || activeClipIdx + 1;
 
       jobRec.snapshot.stageIndex = 4;
-      jobRec.snapshot.stageLabel = `${activeSegmentEncoder} 分镜压制与字幕直烧`;
+      jobRec.snapshot.stageLabel = `${activeSegmentEncoder} 柔切转场与字幕直烧`;
       jobRec.snapshot.encoderUsed = activeSegmentEncoder;
       jobRec.snapshot.encodedSec = Math.round(clampedSec * 10) / 10;
       jobRec.snapshot.frame = sumFrames;
@@ -1692,7 +1759,22 @@ export async function renderMasterMp4WithLocalFfmpeg(
       const { seg, exactSegDur, shotStartSec, shotEndSec } = segmentGrid[i];
       const exactSamples = Math.max(480, Math.round(exactSegDur * 48000));
       const segOutPath = path.join(workDir, `seg_${String(i + 1).padStart(3, '0')}.mov`);
-      const srcVideoPath = seg.videoTempId ? resolveTempUploadedPath(seg.videoTempId) : null;
+
+      const curMeta = resolvedSources[i];
+      const { srcVideoPath, srcTotalDur, hasUsableSourceAudio, rate, needRate } = curMeta;
+      const prevDissolvedIntoMe = i > 0 && canDissolveToNext[i - 1];
+      const hasTailDissolve = canDissolveToNext[i];
+      const nextMeta = hasTailDissolve ? resolvedSources[i + 1] : null;
+
+      // 若上一镜末尾已光学叠化了本镜开头的 dissolveDurSec，则本镜顺延 dissolveDurSec*rate 无缝接续物理动作！
+      const rawShiftedStart =
+        curMeta.baseStartOffset + (prevDissolvedIntoMe ? dissolveDurSec * rate : 0);
+      const startOffset =
+        srcTotalDur > 0.45
+          ? rawShiftedStart < srcTotalDur - 0.2
+            ? rawShiftedStart
+            : rawShiftedStart % Math.max(0.25, srcTotalDur)
+          : curMeta.baseStartOffset;
 
       // 筛选落在本分镜时间窗内的透明标题与字幕 PNG（转换为分镜局部时间戳 0..exactSegDur）
       const shotOverlays = activeOverlays
@@ -1714,25 +1796,7 @@ export async function renderMasterMp4WithLocalFfmpeg(
         '-nostats',
       ];
 
-      let hasUsableSourceAudio = false;
-      let rate = 1.0;
-      let needRate = false;
-
       if (srcVideoPath) {
-        const srcInfo =
-          streamInfoCache.get(srcVideoPath) || (await probeMediaStreamInfo(srcVideoPath));
-        const srcTotalDur = srcInfo.durationSec;
-        hasUsableSourceAudio = Boolean(srcInfo.hasAudio && sfxLinearGain > 0.001);
-
-        const startOffset = Math.max(
-          0,
-          srcTotalDur > 0.4
-            ? Math.min(Number(seg.videoOffsetInFileSec) || 0, Math.max(0, srcTotalDur - 0.25))
-            : Number(seg.videoOffsetInFileSec) || 0
-        );
-        rate = Math.max(0.5, Math.min(2.0, Number(seg.playbackRate) || 1));
-        needRate = Math.abs(rate - 1.0) >= 0.005;
-
         const availAfterRate =
           srcTotalDur > 0.2 ? Math.max(0, srcTotalDur - startOffset) / rate : 0;
         const needsLoop = srcTotalDur <= 0.2 || availAfterRate < exactSegDur + 0.2;
@@ -1767,9 +1831,52 @@ export async function renderMasterMp4WithLocalFfmpeg(
         'anullsrc=channel_layout=stereo:sample_rate=48000'
       );
 
-      // 输入 #2..#(1+K)：本分镜命中的单帧 RGBA 字幕/标题 PNG（平均每镜仅 1~4 张，无 -loop 1 线程开销）
+      // 输入 #2（可选，仅同章相邻分镜光学叠化时挂载）：下一镜开头的 0.25s 预览帧，内存极轻且零死锁
+      if (hasTailDissolve && nextMeta && nextMeta.srcVideoPath) {
+        const nextAvail =
+          nextMeta.srcTotalDur > 0.2
+            ? Math.max(0, nextMeta.srcTotalDur - nextMeta.baseStartOffset) / nextMeta.rate
+            : 0;
+        const nextNeedLoop =
+          nextMeta.srcTotalDur <= 0.2 || nextAvail < dissolveDurSec + 0.15;
+        const nextCapSec = Math.max(0.45, dissolveDurSec * nextMeta.rate + 0.35);
+        if (nextNeedLoop) {
+          args.push('-stream_loop', '-1');
+        }
+        if (nextMeta.baseStartOffset > 0.005) {
+          args.push('-ss', nextMeta.baseStartOffset.toFixed(3));
+        }
+        args.push('-t', nextCapSec.toFixed(3), '-i', nextMeta.srcVideoPath);
+      }
+
+      const firstOverlayInputIdx = hasTailDissolve && nextMeta?.srcVideoPath ? 3 : 2;
       for (const ov of shotOverlays) {
         args.push('-i', ov.pngPath);
+      }
+
+      // 跨章边界与片头/片尾柔和呼吸黑场（仅对真实 >=2.2s 镜头启用，不影响极短测试块）
+      const chapterFadeFilters: string[] = [];
+      if (exactSegDur >= 2.2) {
+        const isFirstShot = i === 0;
+        const isLastShot = i === segments.length - 1;
+        const isNewActStart = i > 0 && (seg.actIndex || 1) !== (segments[i - 1].actIndex || 1);
+        const isActEnd =
+          i < segments.length - 1 && (seg.actIndex || 1) !== (segments[i + 1].actIndex || 1);
+
+        if (isFirstShot) {
+          chapterFadeFilters.push('fade=t=in:st=0:d=0.28');
+        } else if (isNewActStart) {
+          chapterFadeFilters.push('fade=t=in:st=0:d=0.26');
+        }
+        if (isLastShot) {
+          chapterFadeFilters.push(
+            `fade=t=out:st=${Math.max(0, exactSegDur - 0.45).toFixed(4)}:d=0.45`
+          );
+        } else if (isActEnd) {
+          chapterFadeFilters.push(
+            `fade=t=out:st=${Math.max(0, exactSegDur - 0.26).toFixed(4)}:d=0.26`
+          );
+        }
       }
 
       const filterParts: string[] = [];
@@ -1782,16 +1889,41 @@ export async function renderMasterMp4WithLocalFfmpeg(
             'setsar=1',
             `fps=${fps}`,
             'format=yuv420p',
+            ...chapterFadeFilters,
           ].join(',')
-        : 'setsar=1,format=yuv420p';
+        : ['setsar=1,format=yuv420p', ...chapterFadeFilters].join(',');
 
-      if (shotOverlays.length === 0) {
-        filterParts.push(`[0:v]${baseVf}[outv]`);
+      const preOverlayLabel = shotOverlays.length === 0 ? '[outv]' : '[v0]';
+
+      if (hasTailDissolve && nextMeta && nextMeta.srcVideoPath) {
+        const nextPtsFactor = (1 / nextMeta.rate).toFixed(5);
+        const dissolveStartSec = Math.max(0, exactSegDur - dissolveDurSec);
+        const nextVf = [
+          ...(nextMeta.needRate ? [`setpts=${nextPtsFactor}*(PTS-STARTPTS)`] : []),
+          `scale=${outW}:${outH}:force_original_aspect_ratio=increase`,
+          `crop=${outW}:${outH}`,
+          'setsar=1',
+          `fps=${fps}`,
+          `trim=duration=${dissolveDurSec.toFixed(6)}`,
+          'setpts=PTS-STARTPTS',
+          'format=rgba',
+          `fade=t=in:st=0:d=${dissolveDurSec.toFixed(6)}:alpha=1`,
+          `setpts=PTS+${dissolveStartSec.toFixed(6)}/TB`,
+        ].join(',');
+
+        filterParts.push(`[0:v]${baseVf}[basev]`);
+        filterParts.push(`[2:v]${nextVf}[xf_next]`);
+        filterParts.push(
+          `[basev][xf_next]overlay=0:0:eof_action=pass:enable='gte(t,${dissolveStartSec.toFixed(4)})',format=yuv420p${preOverlayLabel}`
+        );
       } else {
-        filterParts.push(`[0:v]${baseVf}[v0]`);
+        filterParts.push(`[0:v]${baseVf}${preOverlayLabel}`);
+      }
+
+      if (shotOverlays.length > 0) {
         for (let k = 0; k < shotOverlays.length; k++) {
           const ov = shotOverlays[k];
-          const ovInputIdx = 2 + k;
+          const ovInputIdx = firstOverlayInputIdx + k;
           const inLabel = `[v${k}]`;
           const isLast = k === shotOverlays.length - 1;
           const outLabel = isLast ? '[outv]' : `[v${k + 1}]`;
@@ -1803,11 +1935,16 @@ export async function renderMasterMp4WithLocalFfmpeg(
       }
 
       if (hasUsableSourceAudio) {
+        const afadeIn = Math.min(0.18, exactSegDur * 0.2);
+        const afadeOut = Math.min(0.20, exactSegDur * 0.2);
+        const afadeOutStart = Math.max(0, exactSegDur - afadeOut);
         const sfxChain = [
           ...(needRate ? ['asetpts=PTS-STARTPTS', `atempo=${rate.toFixed(5)}`] : []),
           'aformat=sample_rates=48000:channel_layouts=stereo',
           `atrim=end_sample=${exactSamples}`,
           'asetpts=PTS-STARTPTS',
+          `afade=t=in:st=0:d=${afadeIn.toFixed(4)}`,
+          `afade=t=out:st=${afadeOutStart.toFixed(4)}:d=${afadeOut.toFixed(4)}`,
         ].join(',');
         filterParts.push(
           `[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=end_sample=${exactSamples},asetpts=PTS-STARTPTS[sil]`,

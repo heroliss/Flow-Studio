@@ -255,8 +255,8 @@ export function buildUniversalChromeExtensionFiles(
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v6.8.0)',
-      version: '6.8.0',
+      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v6.9.0)',
+      version: '6.9.0',
       description:
         '打通 Gemini 聊天框一键接单、Win11 本地 FFmpeg 中枢同步、Google Flow 全自动挂图续镜、防403实时续签收片与状态双向回传闭环',
       permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'tabs', 'debugger', 'downloads'],
@@ -1102,10 +1102,11 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
     );
 
     let learnedShotUrls = opts.learnedShotAssetUrls || {};
-    if (!learnedShotUrls || Object.keys(learnedShotUrls).length === 0) {
+    if (!opts.ignoreStoredCheckpoints && (!learnedShotUrls || Object.keys(learnedShotUrls).length === 0)) {
       const ckSt = await new Promise((r) => chrome.storage.local.get(['runCheckpointV32'], (res) => r((res && res.runCheckpointV32) || {})));
       const pKey = (activeProj && (activeProj.projectId || activeProj.title)) || '';
-      const pCk = (pKey && ckSt[pKey]) || Object.values(ckSt)[0] || null;
+      // v6.9 严禁跨工程回退旧工程断点缓存，防止清空当前指纹后串入历史记录
+      const pCk = (pKey && ckSt[pKey]) || null;
       if (pCk && pCk.itemRunStates) {
         Object.entries(pCk.itemRunStates).forEach(([k, v]) => {
           if (v && v.assetUrl) learnedShotUrls[k] = v.assetUrl;
@@ -1167,9 +1168,9 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
       let currentUrl = clip.url;
       let hasPreFetchedInTab = false;
 
-      // 防 403 核心机制一：Google Flow 签名链接约 60s 过期；凡捕获超过 18 秒的链接，拉流前即时回到对应卡片刷新最新签名链接！
+      // v6.9 防 403 与零误刷优化：优先直接高速拉取 DISCOVER 阶段刚捕获的精确签名 URL（52s 内直接拉流，若遇 403 再进入 attempt 2/3 精确 cleanUrl 校验重签）
       const urlAgeMs = Date.now() - Number(clip.capturedAtMs || 0);
-      if (urlAgeMs > 18000) {
+      if (urlAgeMs > 52000) {
         const preRefresh = await sendMsgToTabFrame(flowTab.id, 0, {
           type: 'REFRESH_FLOW_CLIP_URL',
           clip,
@@ -1474,7 +1475,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '6.8.0' });
+    sendResponse({ ok: true, version: '6.9.0' });
     return true;
   }
 
@@ -1520,7 +1521,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '6.8.0',
+        version: '6.9.0',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1801,6 +1802,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         bindings: msg.bindings || {},
         exportMode: msg.exportMode || 'both',
         alsoDownloadMp4: Boolean(msg.alsoDownloadMp4),
+        forceReharvestAll: Boolean(msg.forceReharvestAll),
+        ignoreStoredCheckpoints: Boolean(msg.ignoreStoredCheckpoints),
         useCdp: msg.useCdp !== false
       });
       sendResponse(res);
@@ -1990,7 +1993,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const contentJs = `// Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '6.8.0';
+  const AGENT_VER = '6.9.0';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -6390,12 +6393,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const visitedCardSigs = [];
           let remainingLoadFailedCount = 0;
 
-          const hasVisitedCardAtStop = (tileImgNorm, cardKeySig, origTop, origLeft) => {
+          // v6.9 零误杀网格去重器：绝对禁止仅凭截断文本 cardKeySig 跨不同网格坐标去重！
+          const hasVisitedCardAtStop = (tileImgNorm, _cardKeySig, origTop, origLeft) => {
             for (let vIdx = 0; vIdx < visitedCardSigs.length; vIdx++) {
               const prev = visitedCardSigs[vIdx];
               if (tileImgNorm && prev.tileImgNorm && tileImgNorm === prev.tileImgNorm) return true;
-              if (cardKeySig && prev.cardKeySig && cardKeySig === prev.cardKeySig) return true;
-              if (Math.abs(origTop - prev.origTop) <= 34 && Math.abs(origLeft - prev.origLeft) <= 34) return true;
+              if (Math.abs(origTop - prev.origTop) <= 46 && Math.abs(origLeft - prev.origLeft) <= 46) return true;
             }
             return false;
           };
@@ -6408,7 +6411,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 type: 'FLOW_DISCOVER_STEP_PROGRESS',
                 stopIndex: s + 1,
                 stopTotal: scrollStops.length,
-                foundSoFar: harvestedMap.size
+                foundSoFar: discovered.length
               });
             } catch (_e) {}
             await sleep(220);
@@ -6458,7 +6461,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               if (!card || !card.isConnected) continue;
 
               const tileImg = queryAllDeep('img', card).find((im) => isVisibleBox(im, 60, 45)) || null;
-              const tileImgNorm = tileImg ? normalizeMediaUrl(extractNodeImageUrl(tileImg)) : '';
+              const existingVidEl = queryAllDeep('video', card)[0] || null;
+              const posterRaw = (existingVidEl && existingVidEl.getAttribute && existingVidEl.getAttribute('poster')) || '';
+              const tileImgNorm = (tileImg ? normalizeMediaUrl(extractNodeImageUrl(tileImg)) : '') || normalizeMediaUrl(posterRaw);
               if (knownIngNorms.size > 0 && tileImgNorm && knownIngNorms.has(tileImgNorm)) {
                 continue; // 跳过已记录指纹的参考基准图
               }
@@ -6601,7 +6606,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
     }
 
-    // 实时续签重唤醒指定分幕卡片的最新视频流（彻底根治 60s 短效签名过期 HTTP 403）
+    // v6.9 实时续签重唤醒指定分幕卡片的最新视频流（带 cleanUrl 对象路径硬门禁核验，100% 根治重签抓错相邻卡导致镜头重复！）
     if (msg.type === 'REFRESH_FLOW_CLIP_URL') {
       (async () => {
         try {
@@ -6610,6 +6615,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const useCdp = msg.useCdp !== false;
           const forceOpenDetail = Boolean(msg.forceOpenDetail);
           const staleUrl = String(msg.staleUrl || '');
+          const expectedCleanUrl = String(targetClip.cleanUrl || normalizeMediaUrl(staleUrl) || '');
+
+          const matchesExpectedCleanUrl = (candidateUrl) => {
+            if (!expectedCleanUrl) return Boolean(candidateUrl);
+            const candClean = normalizeMediaUrl(candidateUrl) || candidateUrl;
+            return candClean === expectedCleanUrl;
+          };
 
           if (isVideoDetailEditorView(bindings) || isImageDetailEditorView()) {
             await exitVideoDetailIfTrapped(bindings, useCdp);
@@ -6622,37 +6634,44 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await sleep(190);
           }
 
-          const findMatchingCardInCurrentDom = () => {
+          const rankCandidateCardsInViewport = () => {
             const curScroll = getFlowScrollTop(scrollContainers);
             const cards = collectTopCanvasMediaCards();
-            let bestCard = null;
-            let bestDist = Infinity;
+            const scored = [];
             for (let i = 0; i < cards.length; i++) {
               const c = cards[i];
               const tImg = queryAllDeep('img', c).find((im) => isVisibleBox(im, 60, 45)) || null;
-              const tNorm = tImg ? normalizeMediaUrl(extractNodeImageUrl(tImg)) : '';
-              if (targetClip.tileImgNorm && tNorm && tNorm === targetClip.tileImgNorm) {
-                return { card: c, tileImg: tImg };
+              const existVid = queryAllDeep('video', c)[0] || null;
+              const existVidSrc = existVid ? (existVid.currentSrc || existVid.getAttribute('src') || '') : '';
+              const existClean = existVidSrc ? (normalizeMediaUrl(existVidSrc) || existVidSrc) : '';
+              const posterRaw = (existVid && existVid.getAttribute && existVid.getAttribute('poster')) || '';
+              const tNorm = (tImg ? normalizeMediaUrl(extractNodeImageUrl(tImg)) : '') || normalizeMediaUrl(posterRaw);
+
+              if (expectedCleanUrl && existClean && existClean === expectedCleanUrl) {
+                scored.push({ card: c, tileImg: tImg, score: -10000, dist: 0 });
+                continue;
               }
-              const keySig = extractCardStableKey(c, tNorm);
-              if (targetClip.cardKeySig && keySig && keySig === targetClip.cardKeySig) {
-                return { card: c, tileImg: tImg };
+              if (targetClip.tileImgNorm && tNorm && tNorm === targetClip.tileImgNorm) {
+                scored.push({ card: c, tileImg: tImg, score: -5000, dist: 0 });
+                continue;
               }
               if (typeof targetClip.visualTop === 'number' && typeof targetClip.visualLeft === 'number') {
                 const r = c.getBoundingClientRect();
                 const absTop = r.top + curScroll;
                 const dist = Math.hypot(absTop - targetClip.visualTop, r.left - targetClip.visualLeft);
-                if (dist < bestDist) {
-                  bestDist = dist;
-                  bestCard = { card: c, tileImg: tImg };
+                if (dist <= 95) {
+                  scored.push({ card: c, tileImg: tImg, score: dist, dist });
+                } else if (dist <= 340) {
+                  scored.push({ card: c, tileImg: tImg, score: 500 + dist, dist });
                 }
               }
             }
-            return bestDist < 260 ? bestCard : null;
+            scored.sort((a, b) => a.score - b.score);
+            return scored;
           };
 
-          let matched = findMatchingCardInCurrentDom();
-          if (!matched && scrollContainers.length > 0) {
+          let candidates = rankCandidateCardsInViewport();
+          if ((candidates.length === 0 || candidates[0].score > 95) && scrollContainers.length > 0) {
             const viewH = Math.max(360, scrollContainers[0].clientHeight || 720);
             const maxSc = Math.max(0, scrollContainers[0].scrollHeight - viewH);
             const step = Math.max(260, Math.round(viewH * 0.58));
@@ -6661,98 +6680,121 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               stops.push(pos);
             }
             if (maxSc > 0) stops.push(maxSc);
-            for (let s = 0; s < stops.length && !matched; s++) {
+            for (let s = 0; s < stops.length; s++) {
               setFlowScrollTop(scrollContainers, stops[s]);
               await sleep(190);
-              matched = findMatchingCardInCurrentDom();
+              const stopCands = rankCandidateCardsInViewport();
+              if (stopCands.length > 0 && stopCands[0].score <= 95) {
+                candidates = stopCands;
+                break;
+              }
             }
           }
 
-          if (!matched || !matched.card) {
+          if (candidates.length === 0) {
             sendResponse({ ok: false, error: 'card_not_found_for_refresh' });
             return;
           }
 
-          const { card, tileImg } = matched;
-          card.scrollIntoView({ block: 'center', behavior: 'instant' });
-          await sleep(160);
-
           let freshUrl = '';
           let preFetchedBlob = null;
+          let verifiedCardEntry = null;
 
-          // 第一级：快速移出鼠标并重新悬停卡片，促使 Google Flow 重新挂载最新 <video src>
           if (!forceOpenDetail) {
-            try {
-              card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, clientX: 12, clientY: 12 }));
-            } catch (_e) {}
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_HOVER', x: 16, y: 16 });
-            }
-            await sleep(140);
+            const maxInspect = Math.min(4, candidates.length);
+            for (let cIdx = 0; cIdx < maxInspect && !freshUrl; cIdx++) {
+              const cand = candidates[cIdx];
+              const card = cand.card;
+              if (!card || !card.isConnected) continue;
+              card.scrollIntoView({ block: 'center', behavior: 'instant' });
+              await sleep(140);
 
-            const cc = getCenterCoords(card);
-            try {
-              card.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
-              card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
-              card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cc.x, clientY: cc.y }));
-            } catch (_e) {}
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_HOVER', x: cc.x, y: cc.y });
-            }
+              try {
+                card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, clientX: 12, clientY: 12 }));
+              } catch (_e) {}
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_HOVER', x: 16, y: 16 });
+              }
+              await sleep(110);
 
-            for (let poll = 0; poll < 6; poll++) {
-              await sleep(200);
-              const v = queryAllDeep('video', card).find((el) => Boolean(el.currentSrc || el.getAttribute('src')));
-              if (v) {
-                const info = await readFlowVideoSrcAndMeta(v);
-                if (info && info.url) {
-                  freshUrl = info.url;
-                  if (freshUrl !== staleUrl) break;
+              const cc = getCenterCoords(card);
+              try {
+                card.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
+                card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
+                card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cc.x, clientY: cc.y }));
+              } catch (_e) {}
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_HOVER', x: cc.x, y: cc.y });
+              }
+
+              let candidateUrl = '';
+              for (let poll = 0; poll < 6; poll++) {
+                await sleep(190);
+                const v = queryAllDeep('video', card).find((el) => Boolean(el.currentSrc || el.getAttribute('src')));
+                if (v) {
+                  const info = await readFlowVideoSrcAndMeta(v);
+                  if (info && info.url) {
+                    if (!matchesExpectedCleanUrl(info.url)) {
+                      candidateUrl = '__WRONG_CLIP__';
+                      break;
+                    }
+                    candidateUrl = info.url;
+                    verifiedCardEntry = cand;
+                    if (candidateUrl !== staleUrl) break;
+                  }
                 }
               }
-            }
 
-            if (freshUrl && msg.preFetchBlob !== false) {
-              const fetched = await fetchFlowVideoBlobSmart(freshUrl);
-              if (fetched.ok && fetched.blob) {
-                preFetchedBlob = fetched.blob;
-              } else {
-                // 若悬停拿到的仍是旧失效签名链接（返回 403），自动升级进入详情页重签发！
-                freshUrl = '';
+              if (candidateUrl && candidateUrl !== '__WRONG_CLIP__') {
+                if (msg.preFetchBlob !== false) {
+                  const fetched = await fetchFlowVideoBlobSmart(candidateUrl);
+                  if (fetched.ok && fetched.blob) {
+                    freshUrl = candidateUrl;
+                    preFetchedBlob = fetched.blob;
+                  }
+                } else {
+                  freshUrl = candidateUrl;
+                }
               }
             }
           }
 
-          // 第二级（或第一级链接仍 403 时自动升级）：安全点进该卡片的视频详情页，强制播放器签发全新播放 URL 并当场预取二进制流！
           if (!freshUrl) {
-            const pt = pickSafeCardDetailClickPoint(tileImg || card, card);
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_CLICK', x: pt.x, y: pt.y });
-            } else {
-              dispatchSyntheticClickAt(pt.x, pt.y, tileImg || card);
-            }
-            for (let w = 0; w < 8; w++) {
-              await sleep(240);
-              if (isVideoDetailEditorView(bindings)) break;
-            }
-            await sleep(260);
-            const dVid = queryAllDeep('video').find((v) => isVisibleBox(v, 140, 80) && !isInsideSidenav(v));
-            if (dVid) {
-              try { dVid.load(); } catch (_e) {}
-              await sleep(220);
-              const dInfo = await readFlowVideoSrcAndMeta(dVid);
-              if (dInfo && dInfo.url) {
-                freshUrl = dInfo.url;
-                if (msg.preFetchBlob !== false) {
-                  const fetched = await fetchFlowVideoBlobSmart(freshUrl);
-                  if (fetched.ok && fetched.blob) {
-                    preFetchedBlob = fetched.blob;
+            const targetEntry = verifiedCardEntry || candidates[0];
+            const card = targetEntry.card;
+            const tileImg = targetEntry.tileImg;
+            if (card && card.isConnected) {
+              card.scrollIntoView({ block: 'center', behavior: 'instant' });
+              await sleep(140);
+              const pt = pickSafeCardDetailClickPoint(tileImg || card, card);
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_CLICK', x: pt.x, y: pt.y });
+              } else {
+                dispatchSyntheticClickAt(pt.x, pt.y, tileImg || card);
+              }
+              for (let w = 0; w < 8; w++) {
+                await sleep(240);
+                if (isVideoDetailEditorView(bindings)) break;
+              }
+              await sleep(260);
+              const dVid = queryAllDeep('video').find((v) => isVisibleBox(v, 140, 80) && !isInsideSidenav(v));
+              if (dVid) {
+                try { dVid.load(); } catch (_e) {}
+                await sleep(220);
+                const dInfo = await readFlowVideoSrcAndMeta(dVid);
+                if (dInfo && dInfo.url && matchesExpectedCleanUrl(dInfo.url)) {
+                  freshUrl = dInfo.url;
+                  if (msg.preFetchBlob !== false) {
+                    const fetched = await fetchFlowVideoBlobSmart(freshUrl);
+                    if (fetched.ok && fetched.blob) {
+                      preFetchedBlob = fetched.blob;
+                    }
                   }
                 }
               }
+              await exitVideoDetailIfTrapped(bindings, useCdp);
+              await sleep(650);
             }
-            await exitVideoDetailIfTrapped(bindings, useCdp);
-            await sleep(650);
           }
 
           if (preFetchedBlob) {
@@ -6854,7 +6896,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>Flow Studio 全链路自动制片侧边栏 v6.8.0</title>
+  <title>Flow Studio 全链路自动制片侧边栏 v6.9.0</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -7119,7 +7161,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   <div>
     <h1>
       <span>Flow Studio · 全链路自动制片台</span>
-      <span class="ver" id="sp-ver-badge">v6.8.0 Gemini×Win11无痕防漏枢纽</span>
+      <span class="ver" id="sp-ver-badge">v6.9.0 Gemini×Win11无痕防漏枢纽</span>
     </h1>
   </div>
 
@@ -7350,8 +7392,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 </html>
 `;
 
-  const sidepanelJs = `const SIDEPANEL_VER = '6.8.0';
-const EXPECTED_AGENT_VER = '6.8.0';
+  const sidepanelJs = `const SIDEPANEL_VER = '6.9.0';
+const EXPECTED_AGENT_VER = '6.9.0';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = ${JSON.stringify(defaultProjectPayload, null, 2)};
@@ -9973,6 +10015,43 @@ btnFullPipeline.onclick = async () => {
     }
   }
 
+  // v6.9 防重发首镜与双任务错位保护：若刚点过停止又立即点启动，Google Flow 云端可能仍有上一轮在途渲染占位卡 (isGenerating=true)
+  const preLoopSnap = await sendTabMsgReliable(tab.id, { type: 'QUERY_MEDIA_STATE', bindings });
+  if (preLoopSnap && preLoopSnap.isGenerating && autoRunning) {
+    const baseVidCnt = Number(preLoopSnap.videoCount) || 0;
+    const preStats = getCheckpointStatsForQueue('shots');
+    const pendingIdx = preStats.firstPendingIdx >= 0 ? preStats.firstPendingIdx : 0;
+    appendFlightLog(
+      'WARN',
+      'SYNC',
+      '⏳ 检测到 Google Flow 云端仍有在途渲染卡片，正在自动等待其落地对齐（避免重复提交第 #' + (pendingIdx + 1) + ' 镜导致双任务错位）...'
+    );
+    const waitStart = Date.now();
+    while (autoRunning && Date.now() - waitStart < 115000) {
+      await sleep(2200);
+      const pollSnap = await sendTabMsgReliable(tab.id, { type: 'QUERY_MEDIA_STATE', bindings });
+      if (!pollSnap) break;
+      updateTelemetryHUD({
+        detectedMode: pollSnap.detectedMode,
+        imageCount: pollSnap.imageCount,
+        videoCount: pollSnap.videoCount,
+        isGenerating: pollSnap.isGenerating
+      });
+      if ((Number(pollSnap.videoCount) || 0) > baseVidCnt) {
+        const adoptShot = (project.shots || [])[pendingIdx];
+        if (adoptShot) {
+          const adoptUid = getItemUid('shots', adoptShot, pendingIdx);
+          itemRunStates[adoptUid] = { status: 'done', durationSec: 0, retries: 0 };
+          persistCheckpointLedger();
+          renderUI();
+          appendFlightLog('OK', 'SYNC', '✅ 在途渲染卡片已成功出片，自动认领为第 #' + (pendingIdx + 1) + ' 镜并无缝推进至下一镜！');
+        }
+        if (!pollSnap.isGenerating) break;
+      }
+      if (!pollSnap.isGenerating) break;
+    }
+  }
+
   const shotStats = getCheckpointStatsForQueue('shots');
   cursor = (shotStats.doneCount > 0 && shotStats.firstPendingIdx >= 0) ? shotStats.firstPendingIdx : 0;
   lastMountedIngKey = '';
@@ -10032,7 +10111,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-async function triggerHarvestToStudioNow(tabOverride) {
+async function triggerHarvestToStudioNow(tabOverride, manualFullReharvest = false) {
   const tab = tabOverride || (await getSelectedTab());
   if (!tab || !tab.id || !tab.url) {
     appendFlightLog('WARN', 'HARVEST', '请先在上方下拉框锁定已打开的 Google Flow 视频项目网页');
@@ -10062,6 +10141,8 @@ async function triggerHarvestToStudioNow(tabOverride) {
           learnedShotAssetUrls[String(s.globalIndex || (idx + 1))] = st.assetUrl;
         }
       });
+      const isRetryAfterHarvestErr = Boolean(lastFailureRecord && lastFailureRecord.itemUid === 'auto_harvest');
+      const hasExplicitLearned = Object.keys(learnedShotAssetUrls).length > 0;
       chrome.runtime.sendMessage({
         type: 'SIDEPANEL_TRIGGER_HARVEST',
         flowTabId: tab.id,
@@ -10071,6 +10152,8 @@ async function triggerHarvestToStudioNow(tabOverride) {
         bindings,
         exportMode,
         alsoDownloadMp4,
+        forceReharvestAll: Boolean(manualFullReharvest && !isRetryAfterHarvestErr),
+        ignoreStoredCheckpoints: !hasExplicitLearned,
         useCdp: isCdpEnabled()
       }, (r) => resolve(r || { ok: false, error: (chrome.runtime.lastError && chrome.runtime.lastError.message) || '无响应' }));
     });
@@ -10110,7 +10193,7 @@ async function maybeAutoHarvestAfterFinish(tab) {
 if (btnAutoHarvestStudio) {
   btnAutoHarvestStudio.onclick = () => {
     if (autoRunning) return;
-    triggerHarvestToStudioNow(null);
+    triggerHarvestToStudioNow(null, true);
   };
 }
 
@@ -10159,7 +10242,7 @@ document.getElementById('btn-run-single').onclick = async () => {
 `;
 
   const readmeTxt = `====================================================================
- Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v6.8.0
+ Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v6.9.0
 ====================================================================
 
 核心能力与 v6.3 全链路加固亮点：

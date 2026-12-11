@@ -534,7 +534,7 @@ async function startServer(): Promise<void> {
     const recentDownloadsMedia = scanRecentDownloadsMedia(20, __dirname);
     res.status(200).json({
       ok: true,
-      hubVersion: '6.8.0',
+      hubVersion: '6.9.0',
       platform: process.platform,
       ffmpeg,
       outputRootDir: getHubOutputRootDir(__dirname),
@@ -1149,16 +1149,16 @@ async function startServer(): Promise<void> {
   }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Flow Studio v6.8.0 Server] Running on http://127.0.0.1:${PORT}`);
+    console.log(`[Flow Studio v6.9.0 Server] Running on http://127.0.0.1:${PORT}`);
   });
   httpServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(
-        `[Flow Studio v6.8.0] 端口 ${PORT} 已被另一个实例占用。若旧版服务已在运行，可直接访问 http://127.0.0.1:${PORT}，或使用 2_启动_FlowStudio本地全自动中枢.bat 自动热切换。`
+        `[Flow Studio v6.9.0] 端口 ${PORT} 已被另一个实例占用。若旧版服务已在运行，可直接访问 http://127.0.0.1:${PORT}，或使用 2_启动_FlowStudio本地全自动中枢.bat 自动热切换。`
       );
       process.exit(0);
     }
-    console.error('[Flow Studio v6.8.0] Server listen error:', err);
+    console.error('[Flow Studio v6.9.0] Server listen error:', err);
     process.exit(1);
   });
 }

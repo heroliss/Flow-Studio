@@ -130,14 +130,21 @@ export function applyGitPatchFile(rootDir, patchFilePath, options = {}) {
     applyRes = runGitCapture(rootDir, ['apply', ...baseApplyFlags, absPatch], 30000);
   } else {
     const threeWayCheck = runGitCapture(rootDir, ['apply', '--check', '--3way', ...baseApplyFlags, absPatch]);
-    if (!threeWayCheck.ok) {
-      return {
-        ok: false,
-        status: 'CONFLICT',
-        error: threeWayCheck.stderr || directCheck.stderr || '补丁与当前文件版本不匹配',
-      };
+    if (threeWayCheck.ok) {
+      applyRes = runGitCapture(rootDir, ['apply', '--3way', ...baseApplyFlags, absPatch], 30000);
+    } else {
+      // 自动容错：若仅因派生产物目录 chrome-extension-v5/* 本地重导出时间戳不同而冲突，跳过该派生目录并交由后续 export-ext 重编译生成！
+      const excludeExtFlags = ['--exclude=chrome-extension-v5/*', ...baseApplyFlags];
+      const srcOnlyCheck = runGitCapture(rootDir, ['apply', '--check', ...excludeExtFlags, absPatch]);
+      if (!srcOnlyCheck.ok) {
+        return {
+          ok: false,
+          status: 'CONFLICT',
+          error: threeWayCheck.stderr || directCheck.stderr || '补丁与当前文件版本不匹配',
+        };
+      }
+      applyRes = runGitCapture(rootDir, ['apply', ...excludeExtFlags, absPatch], 30000);
     }
-    applyRes = runGitCapture(rootDir, ['apply', '--3way', ...baseApplyFlags, absPatch], 30000);
   }
 
   if (!applyRes.ok) {
@@ -340,6 +347,7 @@ export async function runWin11UpgradeWizard(cliPatchArg = '', rootDir = DEFAULT_
     }
 
     runPostUpgradeBuild(rootDir, Boolean(res.touchedPackageJson));
+    stageAndCommitChanges(rootDir, `chore: rebuild extension & assets for v${readProjectVersion(rootDir)}`);
 
     const originUrl = runGitCapture(rootDir, ['remote', 'get-url', 'origin']).stdout;
     if (originUrl) {

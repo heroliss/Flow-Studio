@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Flow Studio v6.8.0 - Git Init and GitHub Sync
+title Flow Studio v6.9.0 - Git Init and GitHub Sync
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

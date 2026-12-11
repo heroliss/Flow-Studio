@@ -1038,6 +1038,45 @@ export function renderCompositeFrame(opts: RenderFrameOptions): void {
     drawProceduralAnimaticStage(ctx, w, h, currentTimeSec, shotElapsedSec, shot, visualStyle);
   }
 
+  // 1.5 v6.9 监视器实时预览跨章呼吸黑场与切点柔化遮罩（与本地 FFmpeg 压制观感同步，字幕图层绘制在其上方不受影响）
+  const activePlan = activeInfo.plan;
+  const shotDur = Math.max(0.2, activePlan.effectiveDurationSec);
+  if (shotDur >= 2.2) {
+    const shotIdx = project.shots.findIndex((s) => s.id === shot.id);
+    const isFirst = shotIdx === 0;
+    const isLast = shotIdx === project.shots.length - 1;
+    const isActStart = shotIdx > 0 && project.shots[shotIdx - 1].actIndex !== shot.actIndex;
+    const isActEnd =
+      shotIdx >= 0 &&
+      shotIdx < project.shots.length - 1 &&
+      project.shots[shotIdx + 1].actIndex !== shot.actIndex;
+    const remSec = Math.max(0, shotDur - shotElapsedSec);
+
+    let darkAlpha = 0;
+    if (isFirst && shotElapsedSec < 0.28) {
+      darkAlpha = Math.max(darkAlpha, (1 - shotElapsedSec / 0.28) * 0.85);
+    } else if (isActStart && shotElapsedSec < 0.26) {
+      darkAlpha = Math.max(darkAlpha, (1 - shotElapsedSec / 0.26) * 0.78);
+    } else if (shotIdx > 0 && shotElapsedSec < 0.12) {
+      darkAlpha = Math.max(darkAlpha, (1 - shotElapsedSec / 0.12) * 0.18);
+    }
+
+    if (isLast && remSec < 0.45) {
+      darkAlpha = Math.max(darkAlpha, (1 - remSec / 0.45) * 0.92);
+    } else if (isActEnd && remSec < 0.26) {
+      darkAlpha = Math.max(darkAlpha, (1 - remSec / 0.26) * 0.78);
+    } else if (!isLast && remSec < 0.12) {
+      darkAlpha = Math.max(darkAlpha, (1 - remSec / 0.12) * 0.18);
+    }
+
+    if (darkAlpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = `rgba(7, 10, 16, ${Math.min(0.95, darkAlpha).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  }
+
   // 2. 章节标题包装层（支持限时淡出防遮挡）
   drawTitleOverlay(
     ctx,

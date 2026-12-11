@@ -12,7 +12,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const defaultProj = DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project;
 const files = buildUniversalChromeExtensionFiles(defaultProj, {
   calibratedHost: 'flow.google.com',
-  calibratedAt: new Date().toISOString(),
+  calibratedAt: '2026-12-11T00:00:00.000Z',
   inputAriaLabel: '您希望创作什么？',
   submitAriaLabel: '开始生成',
   submitIconSig: 'lig:arrow_forward',
@@ -26,4 +26,4 @@ for (const file of files) {
   fs.writeFileSync(fullPath, file.content, 'utf8');
 }
 
-console.log(`[Flow Studio v6.8.0] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);
+console.log(`[Flow Studio v6.9.0] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);

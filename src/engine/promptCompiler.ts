@@ -249,7 +249,7 @@ ${guardrailsBlock}
   2. 严禁在科普解说中混入让人难以分辨真假的虚构 CGI 假色、伪物理发光/能量词、失真材质词或违背解剖常识的宏观自然景物（例如严禁写成“释放杀菌酶光波”“构筑发光环形突触”“金色穿孔素蛋白环”“青色凋亡酶”“高举特征晶体”“化作珍珠微泡”“披上金色光环”“温暖的晨曦光束洒满峡谷”等误导性伪科学描述）！除非该颜色在真实肉眼/光学下确实如此（如富含血红蛋白的红细胞呈红色、清澈淋巴液呈淡黄色透明），否则一律用真实生物物理结构与机制描述！
 - 轨道 B · 英文视频生成提示词 (\`flowPromptEn\`) 纯物理视觉独立性：
   1. 严禁把中文解说里的修辞比喻词或文学意象词直译进 \`flowPromptEn\`（绝对禁止出现 \`torpedo\`, \`constellation\`, \`cathedral\`, \`canyon\`, \`morning sunbeams\`, \`caustic light shafts\`, \`halo\`, \`glowing energy wave\` 等词），否则会严重带偏 Veo 生成海底阳光峡谷、外太空星云或科幻激光特效！
-  2. \`flowPromptEn\` 必须完全立足真实物理与解剖学尺度：明确写出各细胞/组织的微米级尺寸对比（如 \`1.5-micrometer rod bacilli\` vs \`7.5-micrometer biconcave discoid red blood cells\` vs \`13-micrometer three-lobed nucleus neutrophils\` vs \`9-micrometer T-cells\` vs \`36-micrometer infected host cell\`）、湿润半透明磷脂双分子层次表面散射、真实生理流体环境（如淋巴管内清澈透明绝无红细胞）及虚拟光纤暗场微距照明！
+  2. \`flowPromptEn\` 必须完全立足真实物理与解剖学尺度：明确写出各细胞/组织的微米级尺寸对比（如 \`1.5-micrometer rod bacilli\` vs \`7.5-micrometer biconcave discoid red blood cells\` vs \`13-micrometer three-lobed nucleus neutrophils\` vs \`9-micrometer T-cells\` vs \`36-micrometer infected host cell\`）、湿润半透明磷脂双分子层次表面散射、真实生理流体环境（如淋巴管内清澈透明绝无红细胞）及虚拟光纤暗场微距照明；同时要求核心物理动作在镜头前中段完整呈现并自然收势（complete primary action smoothly within main shot window），杜绝动作未完半途硬切！
 
 ====================
 四、Google Flow 严格分幕与镜头槽位规划表（请严格按此槽位数量、flowAction 与秒数输出）
@@ -1071,11 +1071,21 @@ export function computeAudioVideoAlignment(
 
       if (matchedVideo && sourceVideoSliceSec > 0.2) {
         const rawRate = sourceVideoSliceSec / desiredAudioSec;
-        if (hasRealVoiceForShot && rawRate > 1.15) {
-          // 独立长镜头（如 15s 原片配 7~11s 台词）：1.00x 原速丝滑播放 + FFmpeg 精准裁切至 desiredAudioSec！
-          playbackRate = 1.0;
+        if (topology === 'per_shot' && rawRate > 1.0) {
+          // v6.9「完整叙事弧自适应流速 + 动作高潮窗口取景」引擎：
+          // 1) 人声与配乐保持 100% 1.00x 原速铁律（effectiveDurationSec = desiredAudioSec）；
+          // 2) 针对 15s 独立 Flow 视频配 6.5~12.5s 解说：若死锁 1.00x 会在 7s 处腰斩丢弃后半段关键生物动作（导致“镜头像没播完就突兀截断”）；
+          //    采用 1.00x~1.42x 纪录片自然流畅上限流速（10.6s+ 镜头可 100% 播完 15s 全程；7~9s 镜头覆盖 70%~88% 核心动作弧），
+          //    并对仍有富余的原片自动跳过开头 ≤1.10s 静态起步惯性帧，精准取景完整动作起承转合！
+          const MAX_DOC_NATURAL_RATE = 1.42;
+          playbackRate = Math.round(Math.min(MAX_DOC_NATURAL_RATE, rawRate) * 100) / 100;
+          const coveredSourceSec = desiredAudioSec * playbackRate;
+          const excessSourceSec = Math.max(0, sourceVideoSliceSec - coveredSourceSec);
+          if (excessSourceSec > 1.2) {
+            offsetInFileSec = Math.round(Math.min(1.1, excessSourceSec * 0.26) * 1000) / 1000;
+          }
         } else if (rawRate >= 1.0) {
-          playbackRate = Math.round(Math.min(1.18, rawRate) * 100) / 100;
+          playbackRate = Math.round(Math.min(1.35, rawRate) * 100) / 100;
         } else {
           playbackRate = Math.round(Math.max(0.88, rawRate) * 100) / 100;
         }

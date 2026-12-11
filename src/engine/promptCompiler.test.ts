@@ -204,7 +204,7 @@ test('v2 Full-Production Blueprint JSON round-trips voicePlan and interleaved mu
 
 
 
-test('v6.0 Audio-First Master Clock keeps 1.00x native playbackRate when trimming 15s independent Flow clip to 8.2s voiceover and never compresses slot below voice duration', () => {
+test('v6.9 Audio-First Master Clock preserves untouched voice slot duration while smoothly pacing 15s Flow clip at <=1.42x with climax framing', () => {
   const shot = {
     ...BUILTIN_DEMO_BUNDLES[0].project.shots[0],
     id: 'v60-shot-1',
@@ -233,6 +233,7 @@ test('v6.0 Audio-First Master Clock keeps 1.00x native playbackRate when trimmin
   ];
   const plans = computeAudioVideoAlignment([shot], flow15sClip, voice8s, 'per_shot', true);
   assert.equal(plans.length, 1);
-  assert.equal(plans[0].playbackRate, 1.0, '15s Flow clip trimmed to 8.36s voice must play at 1.00x native speed without fast-forward');
+  assert.ok(plans[0].playbackRate > 1.0 && plans[0].playbackRate <= 1.42, `Expected smooth 1.00x-1.42x action-arc rate, got ${plans[0].playbackRate}`);
+  assert.ok(plans[0].videoOffsetInFileSec > 0 && plans[0].videoOffsetInFileSec <= 1.1, `Expected smart lead-in inertia trim, got ${plans[0].videoOffsetInFileSec}`);
   assert.ok(plans[0].effectiveDurationSec >= 8.2, 'Slot duration must never shrink below real voice duration');
 });
