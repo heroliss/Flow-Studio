@@ -459,7 +459,7 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
     version: string;
   };
-  assert.equal(pkg.version, '7.1.0');
+  assert.equal(pkg.version, '7.1.1');
   assert.equal(FLOW_STUDIO_VERSION, pkg.version);
 
   // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
@@ -474,6 +474,8 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const topHeaderSrc = fs.readFileSync(path.join(repoRoot, 'src/components/TopHeader.tsx'), 'utf8');
   assert.ok(!topHeaderSrc.includes('>v6.8<'), 'TopHeader must not hardcode v6.8');
   assert.ok(topHeaderSrc.includes('v{FLOW_STUDIO_VERSION}'), 'TopHeader must render dynamic FLOW_STUDIO_VERSION');
+  assert.ok(!/\blg:h-14\b/.test(topHeaderSrc), 'TopHeader must not lock fixed lg:h-14 height on flex-wrap header');
+  assert.ok(topHeaderSrc.includes('min-h-14'), 'TopHeader must use adaptive min-h-14 so medium viewports never overlap below');
 
   for (const batName of [
     '1_首次安装环境与FFmpeg自检.bat',

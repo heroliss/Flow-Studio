@@ -49,9 +49,9 @@ export function runGitInteractive(rootDir, args) {
 export function readProjectVersion(rootDir = DEFAULT_ROOT) {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-    return String(pkg.version || '7.1.0');
+    return String(pkg.version || '7.1.1');
   } catch {
-    return '7.1.0';
+    return '7.1.1';
   }
 }
 

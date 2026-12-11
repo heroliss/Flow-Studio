@@ -459,9 +459,9 @@ export const ProjectPipelineCommandBar: React.FC<ProjectPipelineCommandBarProps>
           </button>
         </div>
 
-        {/* 第二行：当前所处步骤明确结论 + 36格分镜微型就绪矩阵条 + 展开资源清单开关 */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-1.5 rounded-md bg-[#111724] border border-[#1E293D]">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        {/* 第二行：当前所处步骤明确结论 + 36格分镜微型就绪矩阵条 + 展开资源清单开关（中等宽度自动优雅换行不挤字） */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 rounded-md bg-[#111724] border border-[#1E293D]">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 sm:min-w-[420px] flex-1">
             <span
               className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] whitespace-nowrap shrink-0 border ${
                 currentProgressSummary.tone === 'emerald'
@@ -473,15 +473,15 @@ export const ProjectPipelineCommandBar: React.FC<ProjectPipelineCommandBarProps>
             >
               {currentProgressSummary.stepBadge}
             </span>
-            <span className="text-slate-200 truncate" title={currentProgressSummary.headline}>
+            <span className="text-slate-200 leading-snug break-words min-w-0" title={currentProgressSummary.headline}>
               {currentProgressSummary.headline}
             </span>
           </div>
 
           {/* 36 格分镜音画就绪矩阵热力条 */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
             <div
-              className="hidden md:flex items-center gap-[2px] px-2 py-1 rounded bg-[#090D14] border border-[#1C2536]"
+              className="hidden sm:flex items-center gap-[2px] px-2 py-1 rounded bg-[#090D14] border border-[#1C2536] max-w-full overflow-x-auto"
               aria-label="逐镜音画就绪热力条"
             >
               {shotStatusList.map((st) => {

@@ -8,9 +8,9 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const TARGET_VER = (() => {
   try {
-    return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '7.1.0');
+    return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '7.1.1');
   } catch {
-    return '7.1.0';
+    return '7.1.1';
   }
 })();
 if (process.stdout && process.stdout.isTTY) {

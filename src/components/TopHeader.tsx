@@ -63,7 +63,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   };
 
   return (
-    <header className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 lg:px-6 py-2 lg:py-0 lg:h-14 bg-[#0E121A] border-b border-[#1E2533] shrink-0 z-30">
+    <header className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 lg:px-6 py-2 2xl:py-1.5 min-h-14 bg-[#0E121A] border-b border-[#1E2533] shrink-0 z-30">
       {/* Zone 1: Brand + Win11 Native Hub Badge */}
       <div className="flex items-center gap-2.5 shrink-0">
         <a
@@ -98,10 +98,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         )}
       </div>
 
-      {/* Zone 2: 4 Single-line Navigation Links */}
+      {/* Zone 2: 4 Single-line Navigation Links (auto full-width second row below 1536px so medium/sidepanel viewports never collide) */}
       <nav
         aria-label="主工作流导航"
-        className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-between sm:justify-start gap-3 sm:gap-5 border-t lg:border-t-0 border-[#181E2B] pt-1.5 lg:pt-0 overflow-x-auto"
+        className="order-3 2xl:order-2 w-full 2xl:w-auto flex items-center justify-between sm:justify-start gap-3 sm:gap-5 border-t 2xl:border-t-0 border-[#181E2B] pt-1.5 2xl:pt-0 overflow-x-auto"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
@@ -111,7 +111,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative py-2 lg:py-4 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`relative py-1.5 2xl:py-2.5 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                 isActive
                   ? 'text-white after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-blue-500'
                   : 'text-slate-400 hover:text-slate-200'
@@ -141,7 +141,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </nav>
 
       {/* Zone 3: Hub Quick Actions + Export */}
-      <div className="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+      <div className="order-2 2xl:order-3 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0">
         {win11HubStatus?.online && (
           <div className="relative">
             <button
@@ -307,7 +307,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         <button
           type="button"
           onClick={onQuickJumpExport}
-          className="px-3.5 py-1.5 lg:px-4 lg:py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
           合成预览与导出
         </button>
