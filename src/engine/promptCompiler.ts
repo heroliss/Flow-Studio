@@ -21,6 +21,9 @@ import {
   AudioMediaItem,
   VideoImportTopology,
   ShotAlignmentPlan,
+  ShotScaleType,
+  ShotRhythmGear,
+  ShotTransitionType,
   BgmMotif,
   BgmProceduralArchetype,
   BgmStructureTemplateId,
@@ -249,7 +252,19 @@ ${guardrailsBlock}
   2. 严禁在科普解说中混入让人难以分辨真假的虚构 CGI 假色、伪物理发光/能量词、失真材质词或违背解剖常识的宏观自然景物（例如严禁写成“释放杀菌酶光波”“构筑发光环形突触”“金色穿孔素蛋白环”“青色凋亡酶”“高举特征晶体”“化作珍珠微泡”“披上金色光环”“温暖的晨曦光束洒满峡谷”等误导性伪科学描述）！除非该颜色在真实肉眼/光学下确实如此（如富含血红蛋白的红细胞呈红色、清澈淋巴液呈淡黄色透明），否则一律用真实生物物理结构与机制描述！
 - 轨道 B · 英文视频生成提示词 (\`flowPromptEn\`) 纯物理视觉独立性：
   1. 严禁把中文解说里的修辞比喻词或文学意象词直译进 \`flowPromptEn\`（绝对禁止出现 \`torpedo\`, \`constellation\`, \`cathedral\`, \`canyon\`, \`morning sunbeams\`, \`caustic light shafts\`, \`halo\`, \`glowing energy wave\` 等词），否则会严重带偏 Veo 生成海底阳光峡谷、外太空星云或科幻激光特效！
-  2. \`flowPromptEn\` 必须完全立足真实物理与解剖学尺度：明确写出各细胞/组织的微米级尺寸对比（如 \`1.5-micrometer rod bacilli\` vs \`7.5-micrometer biconcave discoid red blood cells\` vs \`13-micrometer three-lobed nucleus neutrophils\` vs \`9-micrometer T-cells\` vs \`36-micrometer infected host cell\`）、湿润半透明磷脂双分子层次表面散射、真实生理流体环境（如淋巴管内清澈透明绝无红细胞）及虚拟光纤暗场微距照明；同时要求核心物理动作在镜头前中段完整呈现并自然收势（complete primary action smoothly within main shot window），杜绝动作未完半途硬切！
+  2. \`flowPromptEn\` 必须完全立足真实物理与解剖学尺度：明确写出各细胞/组织的微米级尺寸对比（如 \`1.5-micrometer rod bacilli\` vs \`2.5-micrometer platelets\` vs \`7.5-micrometer biconcave discoid red blood cells\` vs \`13-micrometer three-lobed nucleus neutrophils\` vs \`22-micrometer macrophages\`）、湿润半透明磷脂双分子层次表面散射、真实生理流体环境及虚拟光纤暗场微距照明；同时要求核心物理动作在镜头窗口内完整呈现并自然收势，杜绝动作未完半途硬切！
+
+【v7.0 专业纪录片四档变速剪辑 × 景别递进 × 选择性转场语法（彻底告别机械等长单调切镜）】
+- 严禁全片所有镜头采用相近秒数（如清一色 7~8 秒等长切换）！必须根据单镜信息密度与戏剧张力，在 \`shots\` 中交替编排四档变速节奏（写入 \`rhythmGear\` 与 \`durationSec\`）：
+  1. \`"rapid_impact"\`（疾速冲击短镜，3.5s ~ 5.2s，配 11~18 字短促有力解说）：用于突发撕裂、高压喷涌、受体瞬间勾连等高能瞬态，画面与节奏凌厉干脆；
+  2. \`"narrative_drive"\`（叙事推进中镜，6.8s ~ 9.6s，配 24~34 字因果解说）：用于生理信号传导、群体集结与防线推进；
+  3. \`"deep_long_take"\`（沉浸纪实长镜，11.0s ~ 14.2s，配 38~48 字完整过程解说）：用于复杂细胞骨架变形、三维纤维蛋白聚合织网、肌动蛋白回缩、新生血管出芽等需要观众屏息凝视的连续微观奇观；
+  4. \`"breathing_swell"\`（章节留白呼吸镜，10.5s ~ 14.6s，安排在每幕尾声）：解说收束后预留 2.2s ~ 2.7s 纯交响乐高潮与3D生理环境音效留白，让观众消化震撼画面。
+- 专业景别交替（写入 \`shotScale\`: \`"EWS"\`大全景 | \`"WS"\`远景 | \`"MS"\`中景 | \`"MCU"\`中近景 | \`"CU"\`特写 | \`"ECU"\`超微距大特写）：相邻镜头必须形成鲜明景别反差或动作顺接（例如 \`EWS\` 宏观潜入 -> \`CU\` 破口特写 -> \`WS\` 喷涌全景 -> \`ECU\` 分子级受体扣合），杜绝连续三镜停留在同一中景！
+- 选择性电影转场语法（写入 \`transitionToNext\`，严禁全片滥用叠化）：
+  · \`"cut"\`（占全片约 70%~75%）：危机快剪、动作顺接（Match-on-Action）、跨尺度景别跳切一律使用 0 帧利落直切；
+  · \`"dissolve"\`（占全片约 15%~20%）：仅在延时聚合生长、缓慢组织重塑或同景深温柔漫游时使用零闪回光学叠化；
+  · \`"dip_dark"\`（仅用于每幕最后一镜）：配合章节交响留白柔和淡入黑场，开启下一乐章。
 
 ====================
 四、Google Flow 严格分幕与镜头槽位规划表（请严格按此槽位数量、flowAction 与秒数输出）
@@ -344,6 +359,9 @@ ${slotScheduleLines}
       "visualSummaryZh": "中文具象画面说明：明确写出画面里谁在做哪个具体物理动作，与旁白严丝合缝",
       "flowPromptEn": "Complete English Google Flow prompt referencing @ING_01, matching style prefix/suffix, concrete physical motion, camera movement, clean frame without text...",
       "narrationZh": "本镜时间段对应的精准字数中文旁白解说词",
+      "shotScale": "CU",
+      "rhythmGear": "narrative_drive",
+      "transitionToNext": "cut",
       "ingredientRefs": ["ING_01"],
       "cameraMovement": "机位运动说明（如：固定三脚架全景 / 微距稳速推轨）"
     }
@@ -388,6 +406,15 @@ const VALID_TITLE_SKINS = new Set<TitleSkinId>([
   'tech_cyan_glow',
   'clean_course_card',
 ]);
+
+const VALID_SHOT_SCALES = new Set<ShotScaleType>(['EWS', 'WS', 'MS', 'MCU', 'CU', 'ECU']);
+const VALID_RHYTHM_GEARS = new Set<ShotRhythmGear>([
+  'rapid_impact',
+  'narrative_drive',
+  'deep_long_take',
+  'breathing_swell',
+]);
+const VALID_TRANSITIONS = new Set<ShotTransitionType>(['cut', 'dissolve', 'dip_dark']);
 
 /**
  * 将当前完整工程导出为可一键粘贴复现的 v2 全案制片蓝图 JSON 字符串
@@ -512,6 +539,15 @@ export function parseAndValidateProjectJson(rawText: string): JsonParseResult {
         ? obj.ingredientRefs.map((r) => String(r))
         : [],
       cameraMovement: typeof obj.cameraMovement === 'string' ? obj.cameraMovement : '稳定机位',
+      shotScale: VALID_SHOT_SCALES.has(obj.shotScale as ShotScaleType)
+        ? (obj.shotScale as ShotScaleType)
+        : undefined,
+      rhythmGear: VALID_RHYTHM_GEARS.has(obj.rhythmGear as ShotRhythmGear)
+        ? (obj.rhythmGear as ShotRhythmGear)
+        : undefined,
+      transitionToNext: VALID_TRANSITIONS.has(obj.transitionToNext as ShotTransitionType)
+        ? (obj.transitionToNext as ShotTransitionType)
+        : undefined,
       fedCompleted: Boolean(obj.fedCompleted),
     };
   });
@@ -1072,17 +1108,27 @@ export function computeAudioVideoAlignment(
       if (matchedVideo && sourceVideoSliceSec > 0.2) {
         const rawRate = sourceVideoSliceSec / desiredAudioSec;
         if (topology === 'per_shot' && rawRate > 1.0) {
-          // v6.9「完整叙事弧自适应流速 + 动作高潮窗口取景」引擎：
+          // v7.0「四档变速纪实流速 + 分档动作弧精准取景」引擎：
           // 1) 人声与配乐保持 100% 1.00x 原速铁律（effectiveDurationSec = desiredAudioSec）；
-          // 2) 针对 15s 独立 Flow 视频配 6.5~12.5s 解说：若死锁 1.00x 会在 7s 处腰斩丢弃后半段关键生物动作（导致“镜头像没播完就突兀截断”）；
-          //    采用 1.00x~1.42x 纪录片自然流畅上限流速（10.6s+ 镜头可 100% 播完 15s 全程；7~9s 镜头覆盖 70%~88% 核心动作弧），
-          //    并对仍有富余的原片自动跳过开头 ≤1.10s 静态起步惯性帧，精准取景完整动作起承转合！
-          const MAX_DOC_NATURAL_RATE = 1.42;
-          playbackRate = Math.round(Math.min(MAX_DOC_NATURAL_RATE, rawRate) * 100) / 100;
-          const coveredSourceSec = desiredAudioSec * playbackRate;
-          const excessSourceSec = Math.max(0, sourceVideoSliceSec - coveredSourceSec);
-          if (excessSourceSec > 1.2) {
-            offsetInFileSec = Math.round(Math.min(1.1, excessSourceSec * 0.26) * 1000) / 1000;
+          // 2) 疾速冲击短镜 (`rapid_impact`, 3.5~5.3s)：绝不强拉高倍速导致画面鬼畜！锁定 1.08x~1.24x 自然凌厉流速，跳过开头 0.35s~0.45s 静态帧直取爆发瞬间；
+          // 3) 叙事推进中镜 (`narrative_drive`, 6.8~9.8s) 与沉浸长镜头 (`deep_long_take` / `breathing_swell`, 10.3~14.6s)：
+          //    采用 1.03x~1.42x 纪录片流畅流速，10.6s+ 长镜头可 100% 完整走完 15s 原片全过程奇观，杜绝半途截断！
+          if (shot.rhythmGear === 'rapid_impact') {
+            const MAX_RAPID_IMPACT_RATE = 1.24;
+            playbackRate = Math.round(Math.min(MAX_RAPID_IMPACT_RATE, rawRate) * 100) / 100;
+            const coveredSourceSec = desiredAudioSec * playbackRate;
+            const excessSourceSec = Math.max(0, sourceVideoSliceSec - coveredSourceSec);
+            if (excessSourceSec > 0.8) {
+              offsetInFileSec = Math.round(Math.min(0.45, Math.max(0.30, excessSourceSec * 0.05)) * 1000) / 1000;
+            }
+          } else {
+            const MAX_DOC_NATURAL_RATE = 1.42;
+            playbackRate = Math.round(Math.min(MAX_DOC_NATURAL_RATE, rawRate) * 100) / 100;
+            const coveredSourceSec = desiredAudioSec * playbackRate;
+            const excessSourceSec = Math.max(0, sourceVideoSliceSec - coveredSourceSec);
+            if (excessSourceSec > 1.2) {
+              offsetInFileSec = Math.round(Math.min(1.1, excessSourceSec * 0.26) * 1000) / 1000;
+            }
           }
         } else if (rawRate >= 1.0) {
           playbackRate = Math.round(Math.min(1.35, rawRate) * 100) / 100;
@@ -1115,6 +1161,8 @@ export function computeAudioVideoAlignment(
       hasRealVideo: Boolean(matchedVideo),
       videoItemId: matchedVideo?.id,
       videoOffsetInFileSec: Math.round(offsetInFileSec * 1000) / 1000,
+      rhythmGear: shot.rhythmGear,
+      transitionToNext: shot.transitionToNext,
     });
 
     timelineCursor = end;

@@ -153,6 +153,20 @@ export interface DirectorGuardrail {
 // Google Flow 制片工程 JSON 结构
 export type FlowActionType = 'NEW_15S' | 'EXTEND_10S' | 'INDEPENDENT';
 
+// v7.0 专业纪录片景别、四档变速节奏档位与选择性转场语法
+export type ShotScaleType = 'EWS' | 'WS' | 'MS' | 'MCU' | 'CU' | 'ECU';
+
+export type ShotRhythmGear =
+  | 'rapid_impact'    // 疾速冲击短镜 (3.5s ~ 5.5s)：危急爆发、微观瞬态反应，直切硬剪
+  | 'narrative_drive' // 叙事推进中镜 (6.5s ~ 9.8s)：因果链条展开、生理信号传导
+  | 'deep_long_take'  // 沉浸纪实长镜 (10.8s ~ 14.2s)：复杂细胞形变、三维纤维织网、血管吻合长镜头
+  | 'breathing_swell';// 章节留白呼吸镜 (10.0s ~ 14.8s)：句尾预留 2.2s~2.8s 交响乐与环境声效留白气口
+
+export type ShotTransitionType =
+  | 'cut'      // 0 帧利落直切 + 35ms 音频防爆音微淡化（危机快剪、动作顺接、景别跳切首选）
+  | 'dissolve' // 9 帧 (0.375s@24fps) 零闪回满幅 Alpha 光学叠化（延时聚合、空间平滑漫游）
+  | 'dip_dark';// 跨乐章呼吸黑场淡出/淡入（同步交响乐章转折）
+
 export interface FlowIngredient {
   id: string;
   name: string;
@@ -175,6 +189,9 @@ export interface FlowShot {
   narrationZh: string;    // 对应时间段的中文解说旁白词
   ingredientRefs: string[]; // 引用的 Ingredient ID 列表
   cameraMovement: string;
+  shotScale?: ShotScaleType;          // v7.0 镜头景别 (EWS/WS/MS/MCU/CU/ECU)
+  rhythmGear?: ShotRhythmGear;        // v7.0 四档变速剪辑档位
+  transitionToNext?: ShotTransitionType; // v7.0 到下一镜的转场方式 ('cut' | 'dissolve' | 'dip_dark')
   fedCompleted?: boolean; // 在投喂台中是否已复制投喂完成
 }
 
@@ -308,6 +325,8 @@ export interface ShotAlignmentPlan {
   hasRealVideo: boolean;
   videoItemId?: string;
   videoOffsetInFileSec: number; // 当按幕或整条视频导入时，在源视频内的起始偏移秒数
+  rhythmGear?: ShotRhythmGear;
+  transitionToNext?: ShotTransitionType;
 }
 
 export interface AllPresetsCollection {

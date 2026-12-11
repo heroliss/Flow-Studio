@@ -255,8 +255,8 @@ export function buildUniversalChromeExtensionFiles(
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v6.9.0)',
-      version: '6.9.0',
+      name: 'Flow Studio · Gemini操盘手×Google Flow×Win11全自动制片枢纽 (v7.0.0)',
+      version: '7.0.0',
       description:
         '打通 Gemini 聊天框一键接单、Win11 本地 FFmpeg 中枢同步、Google Flow 全自动挂图续镜、防403实时续签收片与状态双向回传闭环',
       permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'tabs', 'debugger', 'downloads'],
@@ -1475,7 +1475,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '6.9.0' });
+    sendResponse({ ok: true, version: '7.0.0' });
     return true;
   }
 
@@ -1521,7 +1521,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '6.9.0',
+        version: '7.0.0',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1993,7 +1993,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const contentJs = `// Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '6.9.0';
+  const AGENT_VER = '7.0.0';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -6896,7 +6896,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>Flow Studio 全链路自动制片侧边栏 v6.9.0</title>
+  <title>Flow Studio 全链路自动制片侧边栏 v7.0.0</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -7161,7 +7161,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   <div>
     <h1>
       <span>Flow Studio · 全链路自动制片台</span>
-      <span class="ver" id="sp-ver-badge">v6.9.0 Gemini×Win11无痕防漏枢纽</span>
+      <span class="ver" id="sp-ver-badge">v7.0.0 Gemini×Win11无痕防漏枢纽</span>
     </h1>
   </div>
 
@@ -7392,8 +7392,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 </html>
 `;
 
-  const sidepanelJs = `const SIDEPANEL_VER = '6.9.0';
-const EXPECTED_AGENT_VER = '6.9.0';
+  const sidepanelJs = `const SIDEPANEL_VER = '7.0.0';
+const EXPECTED_AGENT_VER = '7.0.0';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = ${JSON.stringify(defaultProjectPayload, null, 2)};
@@ -8282,7 +8282,8 @@ chrome.storage.local.get(['savedProject', 'learnedIngUrlsMap', 'runCheckpointV32
     // v6.8 无缝自动升级：若本地缓存仍为旧版 v6.0~v6.8 内置工程，自动平滑升级为最新 v6.8 硬核科普双轨解耦对比版工程
     if (
       (res.savedProject.projectId === 'proj-human-immune-v60-audiofirst-20s' ||
-        res.savedProject.projectId === 'proj-human-immune-v65-scientific-noing-20s') &&
+        res.savedProject.projectId === 'proj-human-immune-v65-scientific-noing-20s' ||
+        res.savedProject.projectId === 'proj-human-immune-v68-purescience-compare-20s') &&
       DEFAULT_PROJECT &&
       DEFAULT_PROJECT.projectId !== res.savedProject.projectId
     ) {
@@ -10242,7 +10243,7 @@ document.getElementById('btn-run-single').onclick = async () => {
 `;
 
   const readmeTxt = `====================================================================
- Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v6.9.0
+ Flow Studio · Gemini 操盘手 × Google Flow × Win11 全自动制片侧边栏插件 v7.0.0
 ====================================================================
 
 核心能力与 v6.3 全链路加固亮点：

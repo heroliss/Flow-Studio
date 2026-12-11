@@ -1,5 +1,5 @@
-const SIDEPANEL_VER = '6.8.0';
-const EXPECTED_AGENT_VER = '6.8.0';
+const SIDEPANEL_VER = '6.9.0';
+const EXPECTED_AGENT_VER = '6.9.0';
 const elTopVerBadge = document.getElementById('sp-ver-badge');
 if (elTopVerBadge) elTopVerBadge.textContent = 'v' + SIDEPANEL_VER + ' Gemini×Win11无痕防漏枢纽';
 const DEFAULT_PROJECT = {
@@ -2877,6 +2877,43 @@ btnFullPipeline.onclick = async () => {
     }
   }
 
+  // v6.9 防重发首镜与双任务错位保护：若刚点过停止又立即点启动，Google Flow 云端可能仍有上一轮在途渲染占位卡 (isGenerating=true)
+  const preLoopSnap = await sendTabMsgReliable(tab.id, { type: 'QUERY_MEDIA_STATE', bindings });
+  if (preLoopSnap && preLoopSnap.isGenerating && autoRunning) {
+    const baseVidCnt = Number(preLoopSnap.videoCount) || 0;
+    const preStats = getCheckpointStatsForQueue('shots');
+    const pendingIdx = preStats.firstPendingIdx >= 0 ? preStats.firstPendingIdx : 0;
+    appendFlightLog(
+      'WARN',
+      'SYNC',
+      '⏳ 检测到 Google Flow 云端仍有在途渲染卡片，正在自动等待其落地对齐（避免重复提交第 #' + (pendingIdx + 1) + ' 镜导致双任务错位）...'
+    );
+    const waitStart = Date.now();
+    while (autoRunning && Date.now() - waitStart < 115000) {
+      await sleep(2200);
+      const pollSnap = await sendTabMsgReliable(tab.id, { type: 'QUERY_MEDIA_STATE', bindings });
+      if (!pollSnap) break;
+      updateTelemetryHUD({
+        detectedMode: pollSnap.detectedMode,
+        imageCount: pollSnap.imageCount,
+        videoCount: pollSnap.videoCount,
+        isGenerating: pollSnap.isGenerating
+      });
+      if ((Number(pollSnap.videoCount) || 0) > baseVidCnt) {
+        const adoptShot = (project.shots || [])[pendingIdx];
+        if (adoptShot) {
+          const adoptUid = getItemUid('shots', adoptShot, pendingIdx);
+          itemRunStates[adoptUid] = { status: 'done', durationSec: 0, retries: 0 };
+          persistCheckpointLedger();
+          renderUI();
+          appendFlightLog('OK', 'SYNC', '✅ 在途渲染卡片已成功出片，自动认领为第 #' + (pendingIdx + 1) + ' 镜并无缝推进至下一镜！');
+        }
+        if (!pollSnap.isGenerating) break;
+      }
+      if (!pollSnap.isGenerating) break;
+    }
+  }
+
   const shotStats = getCheckpointStatsForQueue('shots');
   cursor = (shotStats.doneCount > 0 && shotStats.firstPendingIdx >= 0) ? shotStats.firstPendingIdx : 0;
   lastMountedIngKey = '';
@@ -2936,7 +2973,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-async function triggerHarvestToStudioNow(tabOverride) {
+async function triggerHarvestToStudioNow(tabOverride, manualFullReharvest = false) {
   const tab = tabOverride || (await getSelectedTab());
   if (!tab || !tab.id || !tab.url) {
     appendFlightLog('WARN', 'HARVEST', '请先在上方下拉框锁定已打开的 Google Flow 视频项目网页');
@@ -2966,6 +3003,8 @@ async function triggerHarvestToStudioNow(tabOverride) {
           learnedShotAssetUrls[String(s.globalIndex || (idx + 1))] = st.assetUrl;
         }
       });
+      const isRetryAfterHarvestErr = Boolean(lastFailureRecord && lastFailureRecord.itemUid === 'auto_harvest');
+      const hasExplicitLearned = Object.keys(learnedShotAssetUrls).length > 0;
       chrome.runtime.sendMessage({
         type: 'SIDEPANEL_TRIGGER_HARVEST',
         flowTabId: tab.id,
@@ -2975,6 +3014,8 @@ async function triggerHarvestToStudioNow(tabOverride) {
         bindings,
         exportMode,
         alsoDownloadMp4,
+        forceReharvestAll: Boolean(manualFullReharvest && !isRetryAfterHarvestErr),
+        ignoreStoredCheckpoints: !hasExplicitLearned,
         useCdp: isCdpEnabled()
       }, (r) => resolve(r || { ok: false, error: (chrome.runtime.lastError && chrome.runtime.lastError.message) || '无响应' }));
     });
@@ -3014,7 +3055,7 @@ async function maybeAutoHarvestAfterFinish(tab) {
 if (btnAutoHarvestStudio) {
   btnAutoHarvestStudio.onclick = () => {
     if (autoRunning) return;
-    triggerHarvestToStudioNow(null);
+    triggerHarvestToStudioNow(null, true);
   };
 }
 

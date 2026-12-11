@@ -1413,6 +1413,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
             playbackRate: p.playbackRate,
             videoTempId: p.videoItemId ? uploadedVideoTempIds.get(p.videoItemId) || null : null,
             videoOffsetInFileSec: p.videoOffsetInFileSec,
+            transitionToNext: p.transitionToNext,
           })),
           overlayIntervals,
           srtContent: srtText,

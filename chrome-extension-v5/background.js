@@ -817,10 +817,11 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
     );
 
     let learnedShotUrls = opts.learnedShotAssetUrls || {};
-    if (!learnedShotUrls || Object.keys(learnedShotUrls).length === 0) {
+    if (!opts.ignoreStoredCheckpoints && (!learnedShotUrls || Object.keys(learnedShotUrls).length === 0)) {
       const ckSt = await new Promise((r) => chrome.storage.local.get(['runCheckpointV32'], (res) => r((res && res.runCheckpointV32) || {})));
       const pKey = (activeProj && (activeProj.projectId || activeProj.title)) || '';
-      const pCk = (pKey && ckSt[pKey]) || Object.values(ckSt)[0] || null;
+      // v6.9 严禁跨工程回退旧工程断点缓存，防止清空当前指纹后串入历史记录
+      const pCk = (pKey && ckSt[pKey]) || null;
       if (pCk && pCk.itemRunStates) {
         Object.entries(pCk.itemRunStates).forEach(([k, v]) => {
           if (v && v.assetUrl) learnedShotUrls[k] = v.assetUrl;
@@ -882,9 +883,9 @@ async function orchestrateAutoHarvestToStudio(opts = {}) {
       let currentUrl = clip.url;
       let hasPreFetchedInTab = false;
 
-      // 防 403 核心机制一：Google Flow 签名链接约 60s 过期；凡捕获超过 18 秒的链接，拉流前即时回到对应卡片刷新最新签名链接！
+      // v6.9 防 403 与零误刷优化：优先直接高速拉取 DISCOVER 阶段刚捕获的精确签名 URL（52s 内直接拉流，若遇 403 再进入 attempt 2/3 精确 cleanUrl 校验重签）
       const urlAgeMs = Date.now() - Number(clip.capturedAtMs || 0);
-      if (urlAgeMs > 18000) {
+      if (urlAgeMs > 52000) {
         const preRefresh = await sendMsgToTabFrame(flowTab.id, 0, {
           type: 'REFRESH_FLOW_CLIP_URL',
           clip,
@@ -1189,7 +1190,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '6.8.0' });
+    sendResponse({ ok: true, version: '6.9.0' });
     return true;
   }
 
@@ -1235,7 +1236,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '6.8.0',
+        version: '6.9.0',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1516,6 +1517,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         bindings: msg.bindings || {},
         exportMode: msg.exportMode || 'both',
         alsoDownloadMp4: Boolean(msg.alsoDownloadMp4),
+        forceReharvestAll: Boolean(msg.forceReharvestAll),
+        ignoreStoredCheckpoints: Boolean(msg.ignoreStoredCheckpoints),
         useCdp: msg.useCdp !== false
       });
       sendResponse(res);

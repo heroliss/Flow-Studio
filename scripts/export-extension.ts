@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE } from '../src/data/demoProjects';
+import { DEFAULT_V70_HEMOSTASIS_300S_BUNDLE } from '../src/data/demoProjects';
 import { buildUniversalChromeExtensionFiles } from '../src/engine/universalExtensionBuilder';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -9,7 +9,7 @@ const __dirname = path.dirname(__filename);
 const outDir = path.resolve(__dirname, '../chrome-extension-v5');
 
 fs.mkdirSync(outDir, { recursive: true });
-const defaultProj = DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project;
+const defaultProj = DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
 const files = buildUniversalChromeExtensionFiles(defaultProj, {
   calibratedHost: 'flow.google.com',
   calibratedAt: '2026-12-11T00:00:00.000Z',
@@ -26,4 +26,4 @@ for (const file of files) {
   fs.writeFileSync(fullPath, file.content, 'utf8');
 }
 
-console.log(`[Flow Studio v6.9.0] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);
+console.log(`[Flow Studio v7.0.0] Exported ${files.length} Chrome/Edge extension files to: ${outDir}`);

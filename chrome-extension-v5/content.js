@@ -1,7 +1,7 @@
 // Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '6.8.0';
+  const AGENT_VER = '6.9.0';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -404,7 +404,7 @@
   if (window.__FLOW_STUDIO_AGENT_VER__ === AGENT_VER) return;
   window.__FLOW_STUDIO_AGENT_VER__ = AGENT_VER;
 
-  const BAKED_CALIBRATION = {"calibratedHost":"flow.google.com","calibratedAt":"2026-12-11T10:26:32.410Z","inputAriaLabel":"您希望创作什么？","submitAriaLabel":"开始生成","submitIconSig":"lig:arrow_forward","plusAriaLabel":"在提示框中添加素材","modeAriaLabel":"设置触发器"};
+  const BAKED_CALIBRATION = {"calibratedHost":"flow.google.com","calibratedAt":"2026-12-11T00:00:00.000Z","inputAriaLabel":"您希望创作什么？","submitAriaLabel":"开始生成","submitIconSig":"lig:arrow_forward","plusAriaLabel":"在提示框中添加素材","modeAriaLabel":"设置触发器"};
 
   const ROLE_LABELS = {
     input: '提示词输入框',
@@ -4401,12 +4401,12 @@
           const visitedCardSigs = [];
           let remainingLoadFailedCount = 0;
 
-          const hasVisitedCardAtStop = (tileImgNorm, cardKeySig, origTop, origLeft) => {
+          // v6.9 零误杀网格去重器：绝对禁止仅凭截断文本 cardKeySig 跨不同网格坐标去重！
+          const hasVisitedCardAtStop = (tileImgNorm, _cardKeySig, origTop, origLeft) => {
             for (let vIdx = 0; vIdx < visitedCardSigs.length; vIdx++) {
               const prev = visitedCardSigs[vIdx];
               if (tileImgNorm && prev.tileImgNorm && tileImgNorm === prev.tileImgNorm) return true;
-              if (cardKeySig && prev.cardKeySig && cardKeySig === prev.cardKeySig) return true;
-              if (Math.abs(origTop - prev.origTop) <= 34 && Math.abs(origLeft - prev.origLeft) <= 34) return true;
+              if (Math.abs(origTop - prev.origTop) <= 46 && Math.abs(origLeft - prev.origLeft) <= 46) return true;
             }
             return false;
           };
@@ -4419,7 +4419,7 @@
                 type: 'FLOW_DISCOVER_STEP_PROGRESS',
                 stopIndex: s + 1,
                 stopTotal: scrollStops.length,
-                foundSoFar: harvestedMap.size
+                foundSoFar: discovered.length
               });
             } catch (_e) {}
             await sleep(220);
@@ -4469,7 +4469,9 @@
               if (!card || !card.isConnected) continue;
 
               const tileImg = queryAllDeep('img', card).find((im) => isVisibleBox(im, 60, 45)) || null;
-              const tileImgNorm = tileImg ? normalizeMediaUrl(extractNodeImageUrl(tileImg)) : '';
+              const existingVidEl = queryAllDeep('video', card)[0] || null;
+              const posterRaw = (existingVidEl && existingVidEl.getAttribute && existingVidEl.getAttribute('poster')) || '';
+              const tileImgNorm = (tileImg ? normalizeMediaUrl(extractNodeImageUrl(tileImg)) : '') || normalizeMediaUrl(posterRaw);
               if (knownIngNorms.size > 0 && tileImgNorm && knownIngNorms.has(tileImgNorm)) {
                 continue; // 跳过已记录指纹的参考基准图
               }
@@ -4612,7 +4614,7 @@
       return true;
     }
 
-    // 实时续签重唤醒指定分幕卡片的最新视频流（彻底根治 60s 短效签名过期 HTTP 403）
+    // v6.9 实时续签重唤醒指定分幕卡片的最新视频流（带 cleanUrl 对象路径硬门禁核验，100% 根治重签抓错相邻卡导致镜头重复！）
     if (msg.type === 'REFRESH_FLOW_CLIP_URL') {
       (async () => {
         try {
@@ -4621,6 +4623,13 @@
           const useCdp = msg.useCdp !== false;
           const forceOpenDetail = Boolean(msg.forceOpenDetail);
           const staleUrl = String(msg.staleUrl || '');
+          const expectedCleanUrl = String(targetClip.cleanUrl || normalizeMediaUrl(staleUrl) || '');
+
+          const matchesExpectedCleanUrl = (candidateUrl) => {
+            if (!expectedCleanUrl) return Boolean(candidateUrl);
+            const candClean = normalizeMediaUrl(candidateUrl) || candidateUrl;
+            return candClean === expectedCleanUrl;
+          };
 
           if (isVideoDetailEditorView(bindings) || isImageDetailEditorView()) {
             await exitVideoDetailIfTrapped(bindings, useCdp);
@@ -4633,37 +4642,44 @@
             await sleep(190);
           }
 
-          const findMatchingCardInCurrentDom = () => {
+          const rankCandidateCardsInViewport = () => {
             const curScroll = getFlowScrollTop(scrollContainers);
             const cards = collectTopCanvasMediaCards();
-            let bestCard = null;
-            let bestDist = Infinity;
+            const scored = [];
             for (let i = 0; i < cards.length; i++) {
               const c = cards[i];
               const tImg = queryAllDeep('img', c).find((im) => isVisibleBox(im, 60, 45)) || null;
-              const tNorm = tImg ? normalizeMediaUrl(extractNodeImageUrl(tImg)) : '';
-              if (targetClip.tileImgNorm && tNorm && tNorm === targetClip.tileImgNorm) {
-                return { card: c, tileImg: tImg };
+              const existVid = queryAllDeep('video', c)[0] || null;
+              const existVidSrc = existVid ? (existVid.currentSrc || existVid.getAttribute('src') || '') : '';
+              const existClean = existVidSrc ? (normalizeMediaUrl(existVidSrc) || existVidSrc) : '';
+              const posterRaw = (existVid && existVid.getAttribute && existVid.getAttribute('poster')) || '';
+              const tNorm = (tImg ? normalizeMediaUrl(extractNodeImageUrl(tImg)) : '') || normalizeMediaUrl(posterRaw);
+
+              if (expectedCleanUrl && existClean && existClean === expectedCleanUrl) {
+                scored.push({ card: c, tileImg: tImg, score: -10000, dist: 0 });
+                continue;
               }
-              const keySig = extractCardStableKey(c, tNorm);
-              if (targetClip.cardKeySig && keySig && keySig === targetClip.cardKeySig) {
-                return { card: c, tileImg: tImg };
+              if (targetClip.tileImgNorm && tNorm && tNorm === targetClip.tileImgNorm) {
+                scored.push({ card: c, tileImg: tImg, score: -5000, dist: 0 });
+                continue;
               }
               if (typeof targetClip.visualTop === 'number' && typeof targetClip.visualLeft === 'number') {
                 const r = c.getBoundingClientRect();
                 const absTop = r.top + curScroll;
                 const dist = Math.hypot(absTop - targetClip.visualTop, r.left - targetClip.visualLeft);
-                if (dist < bestDist) {
-                  bestDist = dist;
-                  bestCard = { card: c, tileImg: tImg };
+                if (dist <= 95) {
+                  scored.push({ card: c, tileImg: tImg, score: dist, dist });
+                } else if (dist <= 340) {
+                  scored.push({ card: c, tileImg: tImg, score: 500 + dist, dist });
                 }
               }
             }
-            return bestDist < 260 ? bestCard : null;
+            scored.sort((a, b) => a.score - b.score);
+            return scored;
           };
 
-          let matched = findMatchingCardInCurrentDom();
-          if (!matched && scrollContainers.length > 0) {
+          let candidates = rankCandidateCardsInViewport();
+          if ((candidates.length === 0 || candidates[0].score > 95) && scrollContainers.length > 0) {
             const viewH = Math.max(360, scrollContainers[0].clientHeight || 720);
             const maxSc = Math.max(0, scrollContainers[0].scrollHeight - viewH);
             const step = Math.max(260, Math.round(viewH * 0.58));
@@ -4672,98 +4688,121 @@
               stops.push(pos);
             }
             if (maxSc > 0) stops.push(maxSc);
-            for (let s = 0; s < stops.length && !matched; s++) {
+            for (let s = 0; s < stops.length; s++) {
               setFlowScrollTop(scrollContainers, stops[s]);
               await sleep(190);
-              matched = findMatchingCardInCurrentDom();
+              const stopCands = rankCandidateCardsInViewport();
+              if (stopCands.length > 0 && stopCands[0].score <= 95) {
+                candidates = stopCands;
+                break;
+              }
             }
           }
 
-          if (!matched || !matched.card) {
+          if (candidates.length === 0) {
             sendResponse({ ok: false, error: 'card_not_found_for_refresh' });
             return;
           }
 
-          const { card, tileImg } = matched;
-          card.scrollIntoView({ block: 'center', behavior: 'instant' });
-          await sleep(160);
-
           let freshUrl = '';
           let preFetchedBlob = null;
+          let verifiedCardEntry = null;
 
-          // 第一级：快速移出鼠标并重新悬停卡片，促使 Google Flow 重新挂载最新 <video src>
           if (!forceOpenDetail) {
-            try {
-              card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, clientX: 12, clientY: 12 }));
-            } catch (_e) {}
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_HOVER', x: 16, y: 16 });
-            }
-            await sleep(140);
+            const maxInspect = Math.min(4, candidates.length);
+            for (let cIdx = 0; cIdx < maxInspect && !freshUrl; cIdx++) {
+              const cand = candidates[cIdx];
+              const card = cand.card;
+              if (!card || !card.isConnected) continue;
+              card.scrollIntoView({ block: 'center', behavior: 'instant' });
+              await sleep(140);
 
-            const cc = getCenterCoords(card);
-            try {
-              card.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
-              card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
-              card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cc.x, clientY: cc.y }));
-            } catch (_e) {}
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_HOVER', x: cc.x, y: cc.y });
-            }
+              try {
+                card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, clientX: 12, clientY: 12 }));
+              } catch (_e) {}
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_HOVER', x: 16, y: 16 });
+              }
+              await sleep(110);
 
-            for (let poll = 0; poll < 6; poll++) {
-              await sleep(200);
-              const v = queryAllDeep('video', card).find((el) => Boolean(el.currentSrc || el.getAttribute('src')));
-              if (v) {
-                const info = await readFlowVideoSrcAndMeta(v);
-                if (info && info.url) {
-                  freshUrl = info.url;
-                  if (freshUrl !== staleUrl) break;
+              const cc = getCenterCoords(card);
+              try {
+                card.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
+                card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cc.x, clientY: cc.y }));
+                card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cc.x, clientY: cc.y }));
+              } catch (_e) {}
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_HOVER', x: cc.x, y: cc.y });
+              }
+
+              let candidateUrl = '';
+              for (let poll = 0; poll < 6; poll++) {
+                await sleep(190);
+                const v = queryAllDeep('video', card).find((el) => Boolean(el.currentSrc || el.getAttribute('src')));
+                if (v) {
+                  const info = await readFlowVideoSrcAndMeta(v);
+                  if (info && info.url) {
+                    if (!matchesExpectedCleanUrl(info.url)) {
+                      candidateUrl = '__WRONG_CLIP__';
+                      break;
+                    }
+                    candidateUrl = info.url;
+                    verifiedCardEntry = cand;
+                    if (candidateUrl !== staleUrl) break;
+                  }
                 }
               }
-            }
 
-            if (freshUrl && msg.preFetchBlob !== false) {
-              const fetched = await fetchFlowVideoBlobSmart(freshUrl);
-              if (fetched.ok && fetched.blob) {
-                preFetchedBlob = fetched.blob;
-              } else {
-                // 若悬停拿到的仍是旧失效签名链接（返回 403），自动升级进入详情页重签发！
-                freshUrl = '';
+              if (candidateUrl && candidateUrl !== '__WRONG_CLIP__') {
+                if (msg.preFetchBlob !== false) {
+                  const fetched = await fetchFlowVideoBlobSmart(candidateUrl);
+                  if (fetched.ok && fetched.blob) {
+                    freshUrl = candidateUrl;
+                    preFetchedBlob = fetched.blob;
+                  }
+                } else {
+                  freshUrl = candidateUrl;
+                }
               }
             }
           }
 
-          // 第二级（或第一级链接仍 403 时自动升级）：安全点进该卡片的视频详情页，强制播放器签发全新播放 URL 并当场预取二进制流！
           if (!freshUrl) {
-            const pt = pickSafeCardDetailClickPoint(tileImg || card, card);
-            if (useCdp) {
-              await askBackground({ type: 'CDP_REAL_CLICK', x: pt.x, y: pt.y });
-            } else {
-              dispatchSyntheticClickAt(pt.x, pt.y, tileImg || card);
-            }
-            for (let w = 0; w < 8; w++) {
-              await sleep(240);
-              if (isVideoDetailEditorView(bindings)) break;
-            }
-            await sleep(260);
-            const dVid = queryAllDeep('video').find((v) => isVisibleBox(v, 140, 80) && !isInsideSidenav(v));
-            if (dVid) {
-              try { dVid.load(); } catch (_e) {}
-              await sleep(220);
-              const dInfo = await readFlowVideoSrcAndMeta(dVid);
-              if (dInfo && dInfo.url) {
-                freshUrl = dInfo.url;
-                if (msg.preFetchBlob !== false) {
-                  const fetched = await fetchFlowVideoBlobSmart(freshUrl);
-                  if (fetched.ok && fetched.blob) {
-                    preFetchedBlob = fetched.blob;
+            const targetEntry = verifiedCardEntry || candidates[0];
+            const card = targetEntry.card;
+            const tileImg = targetEntry.tileImg;
+            if (card && card.isConnected) {
+              card.scrollIntoView({ block: 'center', behavior: 'instant' });
+              await sleep(140);
+              const pt = pickSafeCardDetailClickPoint(tileImg || card, card);
+              if (useCdp) {
+                await askBackground({ type: 'CDP_REAL_CLICK', x: pt.x, y: pt.y });
+              } else {
+                dispatchSyntheticClickAt(pt.x, pt.y, tileImg || card);
+              }
+              for (let w = 0; w < 8; w++) {
+                await sleep(240);
+                if (isVideoDetailEditorView(bindings)) break;
+              }
+              await sleep(260);
+              const dVid = queryAllDeep('video').find((v) => isVisibleBox(v, 140, 80) && !isInsideSidenav(v));
+              if (dVid) {
+                try { dVid.load(); } catch (_e) {}
+                await sleep(220);
+                const dInfo = await readFlowVideoSrcAndMeta(dVid);
+                if (dInfo && dInfo.url && matchesExpectedCleanUrl(dInfo.url)) {
+                  freshUrl = dInfo.url;
+                  if (msg.preFetchBlob !== false) {
+                    const fetched = await fetchFlowVideoBlobSmart(freshUrl);
+                    if (fetched.ok && fetched.blob) {
+                      preFetchedBlob = fetched.blob;
+                    }
                   }
                 }
               }
+              await exitVideoDetailIfTrapped(bindings, useCdp);
+              await sleep(650);
             }
-            await exitVideoDetailIfTrapped(bindings, useCdp);
-            await sleep(650);
           }
 
           if (preFetchedBlob) {

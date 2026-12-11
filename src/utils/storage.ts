@@ -4,16 +4,17 @@ import {
   FlowProject,
 } from '../types/studio';
 import { INITIAL_PRESETS_COLLECTION } from '../data/defaultPresets';
-import { DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE } from '../data/demoProjects';
+import { DEFAULT_V70_HEMOSTASIS_300S_BUNDLE } from '../data/demoProjects';
 
 const STORAGE_KEYS = {
-  PRESETS: 'flow_studio_presets_v68',
+  PRESETS: 'flow_studio_presets_v70',
   V51_MIGRATED: 'flow_studio_selection_v51_migrated',
   V61_MIGRATED: 'flow_studio_selection_v61_migrated',
+  V70_MIGRATED: 'flow_studio_selection_v70_migrated',
   SELECTION: 'flow_studio_selection_v2',
   SAFEZONE_CLEAN_MIGRATED: 'flow_studio_safezone_clean_v3',
-  PROJECT: 'flow_studio_active_project_v68',
-  TOPIC_DRAFT: 'flow_studio_topic_draft_v68',
+  PROJECT: 'flow_studio_active_project_v70',
+  TOPIC_DRAFT: 'flow_studio_topic_draft_v70',
 };
 
 export const DEFAULT_ACTIVE_SELECTION: ActivePresetSelection = {
@@ -23,8 +24,8 @@ export const DEFAULT_ACTIVE_SELECTION: ActivePresetSelection = {
   customHeight: 1920,
   showSafeZoneOverlay: false,
   narrativeStyleId: 'ns-bbc-doc',
-  targetDurationSec: 167,
-  targetCharsPerMinute: 235,
+  targetDurationSec: 300,
+  targetCharsPerMinute: 215,
   flowStrategyId: 'fs-independent-fast',
   titleSubtitleId: 'ts-timed-antimask',
   audioMixId: 'am-triple-full-100',
@@ -85,6 +86,17 @@ export function loadStoredSelection(): ActivePresetSelection {
       localStorage.setItem(STORAGE_KEYS.V61_MIGRATED, '1');
       localStorage.setItem(STORAGE_KEYS.SELECTION, JSON.stringify(merged));
     }
+    const v70Migrated = localStorage.getItem(STORAGE_KEYS.V70_MIGRATED) === '1';
+    if (!v70Migrated) {
+      merged.aspectRatioId = 'ar-9-16';
+      merged.targetDurationSec = 300;
+      merged.targetCharsPerMinute = 215;
+      merged.flowStrategyId = 'fs-independent-fast';
+      merged.audioMixId = 'am-triple-full-100';
+      merged.preferNativeSourceResolution = true;
+      localStorage.setItem(STORAGE_KEYS.V70_MIGRATED, '1');
+      localStorage.setItem(STORAGE_KEYS.SELECTION, JSON.stringify(merged));
+    }
     if (!migrated) {
       merged.showSafeZoneOverlay = false;
       localStorage.setItem(STORAGE_KEYS.SAFEZONE_CLEAN_MIGRATED, '1');
@@ -107,14 +119,14 @@ export function saveStoredSelection(selection: ActivePresetSelection): void {
 export function loadStoredProject(): FlowProject {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROJECT);
-    if (!raw) return DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project;
+    if (!raw) return DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
     const parsed = JSON.parse(raw) as FlowProject;
     if (parsed && Array.isArray(parsed.shots) && parsed.shots.length > 0) {
       return parsed;
     }
-    return DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project;
+    return DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
   } catch {
-    return DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project;
+    return DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
   }
 }
 
@@ -131,14 +143,14 @@ export function loadTopicDraft(): { topic: string; extraNotes: string } {
     const raw = localStorage.getItem(STORAGE_KEYS.TOPIC_DRAFT);
     if (!raw) {
       return {
-        topic: DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project.topic,
+        topic: DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.topic,
         extraNotes: '',
       };
     }
     return JSON.parse(raw);
   } catch {
     return {
-      topic: DEFAULT_V68_PURE_SCIENCE_IMMUNE_BUNDLE.project.topic,
+      topic: DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project.topic,
       extraNotes: '',
     };
   }
