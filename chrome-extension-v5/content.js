@@ -1,7 +1,7 @@
 // Flow Studio Universal Visual Page Agent v4.1 (Anti-403 Live Signed-URL Refresh, Progressive Auto-Harvest & Precision Extend Engine)
 // 核心支柱：防60s签名过期实时续签防403 + mat-sidenav-content全滚动扫描 + 逐幕即时落盘断点续收 + 真实<video>.duration完工验收
 (function() {
-  const AGENT_VER = '7.0.2';
+  const AGENT_VER = '7.0.3';
   const isFlowStudioWorkbenchFrame = Boolean(
     document.querySelector('meta[name="flow-studio-workbench"]') ||
     document.getElementById('studio-top')
@@ -284,7 +284,7 @@
           btnLaunch.disabled = true;
           btnSyncOnly.disabled = true;
           subLine.style.color = '#FDE68A';
-          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.2.1:3000) 与插件队列...';
+          subLine.textContent = '⏳ 正在同步至 Win11 本地中枢 (127.0.0.1:3000) 与插件队列...';
 
           let done = false;
           const uiWatchdog = setTimeout(() => {
@@ -293,7 +293,7 @@
             btnLaunch.disabled = false;
             btnSyncOnly.disabled = false;
             subLine.style.color = '#6EE7B7';
-            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.2.1:3000 查看）';
+            subLine.textContent = '✅ 插件队列已写入（工作台标签探测超时已自动跳过，可直接打开 Google Flow 侧边栏或 127.0.0.1:3000 查看）';
           }, 5500);
 
           try {

@@ -643,14 +643,14 @@ async function findOrPrepareFlowStudioWorkbench(preferredTarget, scanOpts) {
     }
   }
 
-  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.2.1:3000) 或最近保存 URL 并在后台自动唤醒！
+  // v6.3 若工作台标签页被关闭或尚未打开，自动优先探测本地 Win11 中枢 (127.0.0.1:3000) 或最近保存 URL 并在后台自动唤醒！
   const saved = await new Promise((r) => chrome.storage.local.get(['lastStudioWorkbenchUrlV40'], (res) => r(res && res.lastStudioWorkbenchUrlV40)));
   const reopenCandidates = [];
   if (!fastOnly) {
     try {
-      const hubProbe = await withHardTimeout(fetch('http://127.0.2.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
+      const hubProbe = await withHardTimeout(fetch('http://127.0.0.1:3000/api/hub/status', { cache: 'no-store' }), 1200, null);
       if (hubProbe && hubProbe.ok) {
-        reopenCandidates.push('http://127.0.2.1:3000');
+        reopenCandidates.push('http://127.0.0.1:3000');
       }
     } catch (_e) {}
   }
@@ -1094,7 +1094,7 @@ async function ingestCompletedDownloadItemToHub(item) {
   );
   const ea = (st && st.expectedAudioAssets) || {};
 
-  const hubCandidates = ['http://127.0.2.1:3000', 'http://localhost:3000'];
+  const hubCandidates = ['http://127.0.0.1:3000', 'http://localhost:3000'];
   for (const base of hubCandidates) {
     try {
       const resp = await fetch(base + '/api/hub/ingest-downloaded-audio', {
@@ -1204,7 +1204,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.storage.local.set({ lastStudioWorkbenchUrlV40: msg.url });
       }
     }
-    sendResponse({ ok: true, version: '7.0.2' });
+    sendResponse({ ok: true, version: '7.0.3' });
     return true;
   }
 
@@ -1250,7 +1250,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const flowTab = await findOpenFlowGeneratorTab(null);
       sendResponse({
         ok: true,
-        version: '7.0.2',
+        version: '7.0.3',
         hasFlowTab: Boolean(flowTab),
         flowTabId: flowTab ? flowTab.id : null,
         flowTabTitle: flowTab ? (flowTab.title || 'Google Flow') : '',
@@ -1386,12 +1386,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
-        const hubUrl = String(msg.hubUrl || 'http://127.0.2.1:3000').replace(/\/+$/, '');
+        const hubUrl = String(msg.hubUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
         let hubSynced = false;
         let hubError = '';
         const candidateHubUrls = [hubUrl];
-        if (hubUrl.includes('127.0.2.1')) {
-          candidateHubUrls.push(hubUrl.replace('127.0.2.1', 'localhost'));
+        if (hubUrl.includes('127.0.0.1')) {
+          candidateHubUrls.push(hubUrl.replace('127.0.0.1', 'localhost'));
         }
         for (const candidateBase of candidateHubUrls) {
           try {
@@ -1420,7 +1420,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
           } catch (e) {
             hubError = (e && e.name === 'AbortError')
-              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.2.1 的拦截）'
+              ? '本地 3000 端口响应超时（请检查是否已双击 2_启动 脚本，或关闭全局代理对 127.0.0.1 的拦截）'
               : ((e && e.message) || '本地中枢未启动');
           }
         }
