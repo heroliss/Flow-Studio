@@ -10,9 +10,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const HUB_URL = `http://127.0.0.1:${PORT}`;
 const TARGET_VER = (() => {
   try {
-    return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '7.1.1');
+    return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '7.2.0');
   } catch {
-    return '7.1.1';
+    return '7.2.0';
   }
 })();
 if (process.stdout && process.stdout.isTTY) {

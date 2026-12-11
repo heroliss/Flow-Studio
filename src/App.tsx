@@ -1422,8 +1422,11 @@ export default function App() {
     [bgmRelayConfig, handleGenerateMotifViaLyriaApi]
   );
 
+  const userTunedTitleSubProjectIdRef = useRef<string>('');
+
   const patchCurrentTitleSubtitle = useCallback(
     (patch: Partial<TitleSubtitlePreset>) => {
+      userTunedTitleSubProjectIdRef.current = projectRef.current.projectId;
       setPresets((prev) => ({
         ...prev,
         titleSubtitles: prev.titleSubtitles.map((t) =>
@@ -1432,6 +1435,47 @@ export default function App() {
       }));
     },
     [currentTitleSubtitle.id]
+  );
+
+  const handleSelectTitleSubtitlePreset = useCallback(
+    (presetId: string) => {
+      userTunedTitleSubProjectIdRef.current = projectRef.current.projectId;
+      updateSelection({ titleSubtitleId: presetId });
+    },
+    [updateSelection]
+  );
+
+  const handleSaveCustomTitleSubtitlePreset = useCallback(
+    (customName: string) => {
+      const uid = `custom-ts-${Date.now().toString(36)}`;
+      const copy: TitleSubtitlePreset = {
+        ...currentTitleSubtitle,
+        id: uid,
+        name: customName,
+        description: `自定义方案 · 字号 ${currentTitleSubtitle.subtitleFontSizePx}px · 距底 ${currentTitleSubtitle.subtitleBottomPercent}%`,
+        isCustom: true,
+      };
+      userTunedTitleSubProjectIdRef.current = projectRef.current.projectId;
+      setPresets((prev) => ({
+        ...prev,
+        titleSubtitles: [copy, ...prev.titleSubtitles],
+      }));
+      updateSelection({ titleSubtitleId: uid });
+    },
+    [currentTitleSubtitle, updateSelection]
+  );
+
+  const handleDeleteCustomTitleSubtitlePreset = useCallback(
+    (presetId: string) => {
+      setPresets((prev) => {
+        const next = prev.titleSubtitles.filter((t) => t.id !== presetId);
+        if (selection.titleSubtitleId === presetId && next[0]) {
+          updateSelection({ titleSubtitleId: next[0].id });
+        }
+        return { ...prev, titleSubtitles: next };
+      });
+    },
+    [selection.titleSubtitleId, updateSelection]
   );
 
   // v6.9 记录用户在「04. 合成监视器与导出」手动精调过的混音工程 ID，防止全自动流程或同工程蓝图同步覆盖用户预设音量
@@ -2071,11 +2115,21 @@ export default function App() {
               : {}),
           }));
         }
-        if (rp.titleMode || rp.titleSkin) {
-          patchCurrentTitleSubtitle({
-            ...(rp.titleMode ? { titleMode: rp.titleMode } : {}),
-            ...(rp.titleSkin ? { titleSkin: rp.titleSkin } : {}),
-          });
+        const userAlreadyTunedTitleThisProj =
+          !isDiffProj && userTunedTitleSubProjectIdRef.current === enriched.projectId;
+        if (!userAlreadyTunedTitleThisProj && (rp.titleMode || rp.titleSkin)) {
+          setPresets((prev) => ({
+            ...prev,
+            titleSubtitles: prev.titleSubtitles.map((t) =>
+              t.id === currentTitleSubtitle.id
+                ? {
+                    ...t,
+                    ...(rp.titleMode ? { titleMode: rp.titleMode } : {}),
+                    ...(rp.titleSkin ? { titleSkin: rp.titleSkin } : {}),
+                  }
+                : t
+            ),
+          }));
         }
         const userAlreadyTunedThisProj =
           !isDiffProj && userTunedAudioMixProjectIdRef.current === enriched.projectId;
@@ -3191,6 +3245,10 @@ export default function App() {
               preferNativeResolution={selection.preferNativeSourceResolution !== false}
               onTogglePreferNativeResolution={(prefer) => updateSelection({ preferNativeSourceResolution: prefer })}
               titleSubtitle={currentTitleSubtitle}
+              titleSubtitlePresets={presets.titleSubtitles}
+              onSelectTitleSubtitlePreset={handleSelectTitleSubtitlePreset}
+              onSaveCustomTitleSubtitlePreset={handleSaveCustomTitleSubtitlePreset}
+              onDeleteCustomTitleSubtitlePreset={handleDeleteCustomTitleSubtitlePreset}
               audioMix={currentAudioMix}
               videoItems={videoItems}
               narrationItems={narrationItems}

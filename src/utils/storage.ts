@@ -11,6 +11,7 @@ const STORAGE_KEYS = {
   V51_MIGRATED: 'flow_studio_selection_v51_migrated',
   V61_MIGRATED: 'flow_studio_selection_v61_migrated',
   V70_MIGRATED: 'flow_studio_selection_v70_migrated',
+  V72_TITLE_PRESETS_MIGRATED: 'flow_studio_title_presets_v72_migrated',
   SELECTION: 'flow_studio_selection_v2',
   SAFEZONE_CLEAN_MIGRATED: 'flow_studio_safezone_clean_v3',
   PROJECT: 'flow_studio_active_project_v70',
@@ -42,7 +43,25 @@ export function loadStoredPresets(): AllPresetsCollection {
       aspectRatios: parsed.aspectRatios?.length ? parsed.aspectRatios : INITIAL_PRESETS_COLLECTION.aspectRatios,
       narrativeStyles: parsed.narrativeStyles?.length ? parsed.narrativeStyles : INITIAL_PRESETS_COLLECTION.narrativeStyles,
       flowStrategies: parsed.flowStrategies?.length ? parsed.flowStrategies : INITIAL_PRESETS_COLLECTION.flowStrategies,
-      titleSubtitles: parsed.titleSubtitles?.length ? parsed.titleSubtitles : INITIAL_PRESETS_COLLECTION.titleSubtitles,
+      titleSubtitles: (() => {
+        const storedList = parsed.titleSubtitles || [];
+        if (storedList.length === 0) return INITIAL_PRESETS_COLLECTION.titleSubtitles;
+        const v72Migrated = localStorage.getItem(STORAGE_KEYS.V72_TITLE_PRESETS_MIGRATED) === '1';
+        const customOnly = storedList.filter((p) => p.isCustom);
+        if (!v72Migrated) {
+          try {
+            localStorage.setItem(STORAGE_KEYS.V72_TITLE_PRESETS_MIGRATED, '1');
+          } catch {
+            // ignore
+          }
+          return [...customOnly, ...INITIAL_PRESETS_COLLECTION.titleSubtitles];
+        }
+        const existingIds = new Set(storedList.map((p) => p.id));
+        const missingBuiltins = INITIAL_PRESETS_COLLECTION.titleSubtitles.filter(
+          (b) => !existingIds.has(b.id)
+        );
+        return [...storedList, ...missingBuiltins];
+      })(),
       audioMixes: parsed.audioMixes?.length ? parsed.audioMixes : INITIAL_PRESETS_COLLECTION.audioMixes,
       guardrails: parsed.guardrails?.length ? parsed.guardrails : INITIAL_PRESETS_COLLECTION.guardrails,
     };

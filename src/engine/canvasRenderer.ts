@@ -3,7 +3,9 @@ import {
   FlowProject,
   FlowShot,
   ShotAlignmentPlan,
+  SubtitleBackdropStyleId,
   SubtitleCue,
+  SubtitleFontFamilyId,
   TitleSubtitlePreset,
   VisualStylePreset,
 } from '../types/studio';
@@ -739,8 +741,272 @@ function drawVideoCover(
   ctx.drawImage(video, dx, dy, dw, dh);
 }
 
+export interface ParsedChapterTitleParts {
+  eyebrow: string;
+  headline: string;
+  subheadline: string;
+}
+
+export interface SubtitleStyledToken {
+  text: string;
+  isHighlight: boolean;
+}
+
+export function resolveSubtitleFontStack(family?: SubtitleFontFamilyId): string {
+  switch (family) {
+    case 'serif_cinema':
+      return '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif';
+    case 'rounded_clean':
+      return '"Microsoft YaHei UI", "PingFang SC", "YouYuan", "Noto Sans SC", sans-serif';
+    case 'tech_mono':
+      return '"JetBrains Mono", "Plus Jakarta Sans", "Noto Sans SC", sans-serif';
+    case 'sans_modern':
+    default:
+      return '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
+  }
+}
+
 /**
- * 绘制章节标题层（支持限时弹出防遮挡淡出、角落常驻条、仅片头封面、纯净无标题 4 种策略 + 5 套皮肤）
+ * v7.2 智能拆解章节标题或全片大标题为「眉标 (Eyebrow) + 主标题 (Headline) + 副标题 (Subheadline)」双层院线层级，
+ * 彻底杜绝长标题在 9:16 竖屏中单行溢出左右边缘的问题。
+ */
+export function splitChapterTitleParts(
+  rawTitle: string,
+  actIndex: number,
+  isIntroCover = false
+): ParsedChapterTitleParts {
+  const clean = String(rawTitle || '').trim();
+  if (!clean) {
+    return { eyebrow: '', headline: '', subheadline: '' };
+  }
+
+  const actNum = String(Math.max(1, actIndex || 1)).padStart(2, '0');
+
+  if (isIntroCover) {
+    const colonMatch = clean.match(/^([^：:—–-]{4,22})[：:]\s*(.+)$/);
+    if (colonMatch) {
+      return {
+        eyebrow: 'FEATURE DOCUMENTARY',
+        headline: colonMatch[1].trim(),
+        subheadline: colonMatch[2].trim(),
+      };
+    }
+    return {
+      eyebrow: 'FEATURE DOCUMENTARY',
+      headline: clean,
+      subheadline: '',
+    };
+  }
+
+  // 匹配 "第一章·真皮破口与微动脉急缩" / "第一幕：哨兵防线" / "Chapter 1 - ..."
+  const zhChapMatch = clean.match(/^(第[一二三四五六七八九十百0-9]+[章幕篇节部])\s*[·:：—–\-\s]\s*(.+)$/);
+  if (zhChapMatch) {
+    return {
+      eyebrow: `CHAPTER ${actNum}  ·  ${zhChapMatch[1]}`,
+      headline: zhChapMatch[2].trim(),
+      subheadline: '',
+    };
+  }
+
+  const enChapMatch = clean.match(/^((?:CHAPTER|ACT|PART)\s*\d+)\s*[·:：—–\-]\s*(.+)$/i);
+  if (enChapMatch) {
+    return {
+      eyebrow: enChapMatch[1].toUpperCase(),
+      headline: enChapMatch[2].trim(),
+      subheadline: '',
+    };
+  }
+
+  return {
+    eyebrow: `CHAPTER ${actNum}`,
+    headline: clean,
+    subheadline: '',
+  };
+}
+
+/**
+ * v7.2 智能重点词与科学量词着色分词器：
+ * 自动提取数值+量词单位（如 300秒、0.1秒、百亿、15微米、7.5μm、100%、3D、第1道）以及中文引号 “...” / 「...」重点术语
+ */
+const HIGHLIGHT_TOKEN_REGEX =
+  /(“[^”]{1,14}”|「[^」]{1,14}」|第[一二三四五六七八九十0-9]+[道层步级代波]|[0-9]+(?:\.[0-9]+)?\s*(?:%|％|秒|毫秒|分钟|小时|微米|纳米|毫米|厘米|米|μm|nm|mm|ms|s|倍|个|条|根|张|层|万亿|千亿|百亿|十亿|亿|千万|百万|十万|万|D|K|fps|Hz|dB|BPM)?|(?:万亿|千亿|百亿|十亿|数亿|百万|千万)(?:级|个|颗|条)?)/g;
+
+export function tokenizeSubtitleHighlights(
+  lineText: string,
+  enableHighlight: boolean
+): SubtitleStyledToken[] {
+  if (!lineText) return [];
+  if (!enableHighlight) {
+    return [{ text: lineText, isHighlight: false }];
+  }
+  const tokens: SubtitleStyledToken[] = [];
+  let lastIndex = 0;
+  HIGHLIGHT_TOKEN_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HIGHLIGHT_TOKEN_REGEX.exec(lineText)) !== null) {
+    const mText = match[0];
+    if (!mText) break;
+    if (match.index > lastIndex) {
+      tokens.push({
+        text: lineText.slice(lastIndex, match.index),
+        isHighlight: false,
+      });
+    }
+    tokens.push({
+      text: mText,
+      isHighlight: true,
+    });
+    lastIndex = match.index + mText.length;
+  }
+  if (lastIndex < lineText.length) {
+    tokens.push({
+      text: lineText.slice(lastIndex),
+      isHighlight: false,
+    });
+  }
+  return tokens.length > 0 ? tokens : [{ text: lineText, isHighlight: false }];
+}
+
+/**
+ * v7.2 自适应安全边界智能均衡折行器（保证竖屏 9:16 绝不撑破左右安全边，双行字数均衡优美）
+ */
+export function wrapSubtitleLines(text: string, maxCharsPerLine: number): string[] {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  const cap = Math.max(8, maxCharsPerLine || 16);
+  if (clean.length <= cap) return [clean];
+
+  // 若不超过 2 行容量，寻找最接近中点的自然语义/标点断点做黄金均衡双行切分
+  if (clean.length <= cap * 2) {
+    const mid = Math.ceil(clean.length / 2);
+    const breakChars = '，、；：·— ';
+    let bestSplit = mid;
+    let bestDist = 999;
+    for (let i = Math.max(3, mid - 4); i <= Math.min(clean.length - 3, mid + 4); i++) {
+      if (breakChars.includes(clean[i])) {
+        const dist = Math.abs(i + 1 - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSplit = i + 1;
+        }
+      }
+    }
+    // 避免把数字和后面的单位拆成两行（如 "300" | "秒"）
+    while (
+      bestSplit < clean.length - 2 &&
+      /[0-9.]/.test(clean[bestSplit - 1]) &&
+      /[0-9.%％a-zA-Zμ秒分米倍亿万个条层]/.test(clean[bestSplit])
+    ) {
+      bestSplit++;
+    }
+    const line1 = clean.slice(0, bestSplit).trim();
+    const line2 = clean.slice(bestSplit).trim();
+    return line2 ? [line1, line2] : [line1];
+  }
+
+  const lines: string[] = [];
+  let cursor = 0;
+  while (cursor < clean.length && lines.length < 3) {
+    if (clean.length - cursor <= cap || lines.length === 2) {
+      lines.push(clean.slice(cursor).trim());
+      break;
+    }
+    let end = cursor + cap;
+    while (
+      end < clean.length - 1 &&
+      /[0-9.]/.test(clean[end - 1]) &&
+      /[0-9.%％a-zA-Zμ秒分米倍亿万]/.test(clean[end])
+    ) {
+      end++;
+    }
+    lines.push(clean.slice(cursor, end).trim());
+    cursor = end;
+  }
+  return lines.filter(Boolean);
+}
+
+function measureTrackedTextWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  letterSpacingPx: number
+): number {
+  if (!text) return 0;
+  const glyphs = Array.from(text);
+  const rawW = ctx.measureText(text).width;
+  return rawW + Math.max(0, glyphs.length - 1) * letterSpacingPx;
+}
+
+function drawTrackedStyledTokensLine(
+  ctx: CanvasRenderingContext2D,
+  tokens: SubtitleStyledToken[],
+  centerX: number,
+  centerY: number,
+  letterSpacingPx: number,
+  primaryColor: string,
+  accentColor: string,
+  strokeWidthPx: number,
+  strokeColor: string,
+  shadowBlurPx: number,
+  shadowColor: string,
+  shadowOffsetY: number
+): void {
+  const fullText = tokens.map((t) => t.text).join('');
+  if (!fullText) return;
+  const totalW = measureTrackedTextWidth(ctx, fullText, letterSpacingPx);
+  let cursorX = centerX - totalW / 2;
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  // Pass 1: 柔和光学投影 + 圆润防发虚外描边
+  if (strokeWidthPx > 0.2 || shadowBlurPx > 0.5) {
+    let sx = cursorX;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.miterLimit = 2;
+    if (shadowBlurPx > 0.5) {
+      ctx.shadowColor = shadowColor;
+      ctx.shadowBlur = shadowBlurPx;
+      ctx.shadowOffsetY = shadowOffsetY;
+    }
+    for (const tk of tokens) {
+      const chars = Array.from(tk.text);
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        const cw = ctx.measureText(ch).width;
+        if (strokeWidthPx > 0.2) {
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = strokeWidthPx;
+          ctx.strokeText(ch, sx, centerY);
+        } else {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+          ctx.fillText(ch, sx, centerY);
+        }
+        sx += cw + letterSpacingPx;
+      }
+    }
+    ctx.restore();
+  }
+
+  // Pass 2: 高锐度纯净字面填充（主字色 vs 重点高亮色）
+  let fx = cursorX;
+  for (const tk of tokens) {
+    ctx.fillStyle = tk.isHighlight ? accentColor : primaryColor;
+    const chars = Array.from(tk.text);
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      const cw = ctx.measureText(ch).width;
+      ctx.fillText(ch, fx, centerY);
+      fx += cw + letterSpacingPx;
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * 绘制章节标题层（v7.2 升级：7 款院线/杂志/科技花字皮肤 + 双层眉标自动拆解 + 上下左右自由定位）
  */
 function drawTitleOverlay(
   ctx: CanvasRenderingContext2D,
@@ -758,135 +1024,481 @@ function drawTitleOverlay(
   const effectiveHoldSec = guardrailTimedTitleSec ?? preset.titleDurationSec ?? 3.5;
   const fadeSec = Math.max(0.2, preset.titleFadeOutSec || 0.6);
   let opacity = 1;
-  let displayTitle = shot.actTitle || projectTitle;
+  const isIntro = preset.titleMode === 'intro_cover_only';
+  const rawDisplayTitle = isIntro ? projectTitle || shot.actTitle : shot.actTitle || projectTitle;
   let slideOffsetY = 0;
 
   if (preset.titleMode === 'timed_popout') {
     if (actElapsedSec > effectiveHoldSec + fadeSec) return;
-    if (actElapsedSec > 0.01 && actElapsedSec < 0.28) {
-      const enterP = actElapsedSec / 0.28;
-      opacity = enterP;
-      slideOffsetY = (1 - enterP) * 14;
+    if (actElapsedSec > 0.01 && actElapsedSec < 0.32) {
+      const p = actElapsedSec / 0.32;
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      opacity = easeOut;
+      slideOffsetY = (1 - easeOut) * 12;
     } else if (actElapsedSec > effectiveHoldSec) {
-      opacity = Math.max(0, 1 - (actElapsedSec - effectiveHoldSec) / fadeSec);
-      slideOffsetY = -((actElapsedSec - effectiveHoldSec) / fadeSec) * 8;
+      const p = Math.min(1, (actElapsedSec - effectiveHoldSec) / fadeSec);
+      opacity = Math.max(0, 1 - p);
+      slideOffsetY = -p * 7;
     }
-  } else if (preset.titleMode === 'intro_cover_only') {
+  } else if (isIntro) {
     if (currentTimeSec > effectiveHoldSec + fadeSec) return;
-    displayTitle = projectTitle || shot.actTitle;
-    if (currentTimeSec > 0.01 && currentTimeSec < 0.3) {
-      opacity = currentTimeSec / 0.3;
+    if (currentTimeSec > 0.01 && currentTimeSec < 0.35) {
+      const p = currentTimeSec / 0.35;
+      opacity = 1 - Math.pow(1 - p, 3);
+      slideOffsetY = (1 - opacity) * 14;
     } else if (currentTimeSec > effectiveHoldSec) {
       opacity = Math.max(0, 1 - (currentTimeSec - effectiveHoldSec) / fadeSec);
     }
   }
 
-  if (opacity <= 0.01 || !displayTitle) return;
+  if (opacity <= 0.01 || !rawDisplayTitle) return;
 
   ctx.save();
   ctx.globalAlpha = opacity;
 
   const shortSide = Math.min(w, h);
-  const baseFontPx = Math.round(shortSide * 0.042 * (preset.titleScale || 1));
+  const baseFontPx = Math.max(18, Math.round(shortSide * 0.042 * (preset.titleScale || 1)));
+  const parts = splitChapterTitleParts(rawDisplayTitle, shot.actIndex, isIntro);
+  const serifStack = resolveSubtitleFontStack('serif_cinema');
+  const sansStack = resolveSubtitleFontStack('sans_modern');
+  const accentHex = preset.subtitleAccentColor || '#FCD34D';
 
   if (preset.titleMode === 'minimal_corner_bar') {
-    // 左上安全角极简栏目条（自动避开顶部安全边界，不遮挡中央核心画面）
-    const padX = Math.round(w * 0.055);
-    const safeTopPct = Math.max(13, preset.titleTopOffsetPercent);
+    const padX = Math.round(w * 0.052);
+    const safeTopPct = Math.max(6, Math.min(40, preset.titleTopOffsetPercent || 9));
     const padY = Math.round(h * (safeTopPct / 100)) + slideOffsetY;
-    const fontPx = Math.max(16, Math.round(baseFontPx * 0.72));
-    ctx.font = `600 ${fontPx}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
-    const metrics = ctx.measureText(displayTitle);
-    const boxW = metrics.width + fontPx * 1.5;
-    const boxH = fontPx * 1.85;
+    const fontPx = Math.max(15, Math.round(baseFontPx * 0.68));
+    const badgeText = `0${Math.max(1, shot.actIndex)}`;
+    const mainLabel = parts.headline || rawDisplayTitle;
 
-    ctx.fillStyle = preset.titleSkin === 'clean_course_card'
-      ? 'rgba(15, 23, 42, 0.76)'
-      : 'rgba(10, 14, 22, 0.80)';
+    ctx.font = `600 ${fontPx}px ${sansStack}`;
+    const labelW = ctx.measureText(mainLabel).width;
+    const badgeW = fontPx * 1.65;
+    const boxW = Math.min(w - padX * 2, badgeW + labelW + fontPx * 1.45);
+    const boxH = Math.round(fontPx * 1.88);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = 'rgba(11, 16, 26, 0.80)';
     ctx.beginPath();
-    ctx.roundRect(padX, padY, boxW, boxH, 6);
+    ctx.roundRect(padX, padY, boxW, boxH, boxH / 2);
     ctx.fill();
+    ctx.restore();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(padX, padY, boxW, boxH, boxH / 2);
     ctx.stroke();
 
-    ctx.fillStyle = '#F8FAFC';
+    // 左侧胶囊章节号色块
+    ctx.fillStyle = preset.titleSkin === 'clean_course_card' ? 'rgba(16, 185, 129, 0.28)' : 'rgba(245, 158, 11, 0.26)';
+    ctx.beginPath();
+    ctx.roundRect(padX + 4, padY + 4, badgeW, boxH - 8, (boxH - 8) / 2);
+    ctx.fill();
+
+    ctx.font = `700 ${Math.round(fontPx * 0.78)}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = preset.titleSkin === 'clean_course_card' ? '#6EE7B7' : '#FCD34D';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.fillText(badgeText, padX + 4 + badgeW / 2, padY + boxH / 2 + 0.5);
+
+    ctx.font = `600 ${fontPx}px ${sansStack}`;
+    ctx.fillStyle = '#F8FAFC';
     ctx.textAlign = 'left';
-    ctx.fillText(displayTitle, padX + fontPx * 0.75, padY + boxH / 2 + 1);
+    ctx.fillText(mainLabel, padX + badgeW + fontPx * 0.55, padY + boxH / 2 + 0.5, boxW - badgeW - fontPx * 0.9);
     ctx.restore();
     return;
   }
 
-  // 居中偏上限时弹出标题渲染（横屏自动贴近顶部 10% 电影标题位，扩大中央画面视野）
-  const effectiveTopPct = w > h ? Math.min(preset.titleTopOffsetPercent, 10.5) : preset.titleTopOffsetPercent;
-  const centerY = Math.round(h * (effectiveTopPct / 100)) + slideOffsetY;
-  const centerX = w / 2;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  // 居中或自定义左右/上下位置的章节花字标题
+  const topPct = Math.max(6, Math.min(45, preset.titleTopOffsetPercent || 13.5));
+  const horizPct = Math.max(15, Math.min(85, preset.titleHorizontalPercent ?? 50));
+  const centerY = Math.round(h * (topPct / 100)) + slideOffsetY;
+  const maxCardW = w * 0.88;
 
-  if (preset.titleSkin === 'viral_contrast') {
-    const fontPx = Math.round(baseFontPx * 1.08);
-    ctx.font = `700 ${fontPx}px "Noto Sans SC", "Plus Jakarta Sans", sans-serif`;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#090D16';
-    ctx.lineWidth = Math.max(5, fontPx * 0.18);
-    ctx.strokeText(displayTitle, centerX, centerY);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillText(displayTitle, centerX, centerY);
-  } else if (preset.titleSkin === 'tech_cyan_glow') {
-    ctx.font = `600 ${baseFontPx}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
-    const tw = ctx.measureText(displayTitle).width;
-    const bw = tw + baseFontPx * 1.8;
-    const bh = baseFontPx * 1.9;
-    ctx.fillStyle = 'rgba(8, 18, 32, 0.78)';
-    ctx.fillRect(centerX - bw / 2, centerY - bh / 2, bw, bh);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(centerX - bw / 2, centerY - bh / 2, bw, bh);
-    ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = '#E0F2FE';
-    ctx.fillText(displayTitle, centerX, centerY + 1);
-  } else if (preset.titleSkin === 'modern_white_shadow') {
-    ctx.font = `600 ${baseFontPx}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 3;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(displayTitle, centerX, centerY);
-  } else {
-    // doc_black_gold 纪录片黑金极简（默认推荐）
-    ctx.font = `600 ${baseFontPx}px "Noto Sans SC", "Plus Jakarta Sans", sans-serif`;
-    const tw = ctx.measureText(displayTitle).width;
-    const bw = tw + baseFontPx * 2.0;
-    const bh = baseFontPx * 2.0;
+  // 若主标题在当前字号下超出 84% 画布宽，自动拆成均衡两行确保 9:16 竖屏绝不裁边
+  const useSerif = preset.titleSkin === 'cinema_serif_gold';
+  const activeTitleFont = useSerif ? serifStack : sansStack;
+  let headlinePx = preset.titleSkin === 'viral_contrast' ? Math.round(baseFontPx * 1.08) : baseFontPx;
+  ctx.font = `700 ${headlinePx}px ${activeTitleFont}`;
+  const maxTextW = w * 0.80;
+  let headlineLines = [parts.headline];
+  if (ctx.measureText(parts.headline).width > maxTextW && parts.headline.length > 8) {
+    const capChars = Math.max(7, Math.floor((maxTextW / headlinePx) * 0.94));
+    headlineLines = wrapSubtitleLines(parts.headline, capChars);
+  }
+  if (parts.subheadline) {
+    const subCap = Math.max(10, Math.floor((maxTextW / (headlinePx * 0.64)) * 0.95));
+    const wrappedSub = wrapSubtitleLines(parts.subheadline, subCap);
+    headlineLines = [...headlineLines, ...wrappedSub.map((s) => `@@SUB@@${s}`)];
+  }
 
-    ctx.fillStyle = 'rgba(10, 12, 18, 0.76)';
+  const eyebrowPx = Math.max(11, Math.round(headlinePx * 0.42));
+  const lineGap = Math.round(headlinePx * 1.28);
+  let widestLineW = 0;
+  for (const ln of headlineLines) {
+    const isSub = ln.startsWith('@@SUB@@');
+    const txt = isSub ? ln.slice(7) : ln;
+    ctx.font = isSub ? `500 ${Math.round(headlinePx * 0.62)}px ${sansStack}` : `700 ${headlinePx}px ${activeTitleFont}`;
+    widestLineW = Math.max(widestLineW, ctx.measureText(txt).width + txt.length * 1.2);
+  }
+  ctx.font = `600 ${eyebrowPx}px "JetBrains Mono", ${sansStack}`;
+  const eyebrowW = parts.eyebrow ? ctx.measureText(parts.eyebrow).width + eyebrowPx * 3.2 : 0;
+
+  const contentW = Math.min(maxCardW, Math.max(widestLineW, eyebrowW) + headlinePx * 1.85);
+  const contentH =
+    (parts.eyebrow ? eyebrowPx * 1.85 : 0) + headlineLines.length * lineGap + headlinePx * 0.72;
+  const safeHalfW = contentW / 2 + w * 0.04;
+  const centerX = Math.max(safeHalfW, Math.min(w - safeHalfW, Math.round(w * (horizPct / 100))));
+  const topY = centerY - contentH / 2;
+
+  if (preset.titleSkin === 'cinema_serif_gold') {
+    // 院线人文宋刻悬浮：无硬边羽化椭球暗晕 + 香槟金菱形眉标 + 象牙白思源宋体
+    const aura = ctx.createRadialGradient(
+      centerX,
+      centerY,
+      headlinePx * 0.2,
+      centerX,
+      centerY,
+      Math.max(contentW * 0.68, contentH * 0.9)
+    );
+    aura.addColorStop(0, 'rgba(6, 8, 14, 0.66)');
+    aura.addColorStop(0.65, 'rgba(6, 8, 14, 0.30)');
+    aura.addColorStop(1, 'rgba(6, 8, 14, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(centerX - contentW * 0.75, centerY - contentH, contentW * 1.5, contentH * 2);
+
+    let curY = topY + headlinePx * 0.45;
+    if (parts.eyebrow) {
+      ctx.font = `600 ${eyebrowPx}px "Plus Jakarta Sans", ${sansStack}`;
+      const ebText = `◆   ${parts.eyebrow}   ◆`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: ebText, isHighlight: true }],
+        centerX,
+        curY,
+        1.8,
+        '#FDE68A',
+        '#F59E0B',
+        0,
+        'transparent',
+        8,
+        'rgba(0,0,0,0.85)',
+        2
+      );
+      curY += eyebrowPx * 1.7 + headlinePx * 0.32;
+    }
+
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      ctx.font = isSub
+        ? `500 ${Math.round(headlinePx * 0.6)}px ${sansStack}`
+        : `700 ${headlinePx}px ${serifStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: txt, isHighlight: false }],
+        centerX,
+        curY,
+        isSub ? 1.0 : 2.2,
+        isSub ? '#E2E8F0' : '#FAF7F0',
+        accentHex,
+        Math.max(2, headlinePx * 0.07),
+        'rgba(8, 10, 16, 0.85)',
+        14,
+        'rgba(0, 0, 0, 0.85)',
+        3
+      );
+      curY += isSub ? Math.round(lineGap * 0.76) : lineGap;
+    }
+  } else if (preset.titleSkin === 'editorial_magazine') {
+    // 现代深度杂志毛玻璃签卡：微圆角深色磨砂卡 + 左侧亮色强调竖条 + 左对齐双层刊头
+    const cardX = centerX - contentW / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 5;
+    const bgG = ctx.createLinearGradient(cardX, topY, cardX + contentW, topY + contentH);
+    bgG.addColorStop(0, 'rgba(13, 18, 29, 0.88)');
+    bgG.addColorStop(1, 'rgba(9, 13, 22, 0.82)');
+    ctx.fillStyle = bgG;
     ctx.beginPath();
-    ctx.roundRect(centerX - bw / 2, centerY - bh / 2, bw, bh, 4);
+    ctx.roundRect(cardX, topY, contentW, contentH, 10);
     ctx.fill();
+    ctx.restore();
 
-    // 上下克制暖金细丝线
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(centerX - bw * 0.35, centerY - bh / 2);
-    ctx.lineTo(centerX + bw * 0.35, centerY - bh / 2);
-    ctx.moveTo(centerX - bw * 0.35, centerY + bh / 2);
-    ctx.lineTo(centerX + bw * 0.35, centerY + bh / 2);
+    ctx.roundRect(cardX, topY, contentW, contentH, 10);
     ctx.stroke();
 
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillText(displayTitle, centerX, centerY + 1);
+    // 左侧强调色竖条
+    const barW = Math.max(4, Math.round(headlinePx * 0.13));
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.roundRect(cardX + 10, topY + 10, barW, contentH - 20, barW / 2);
+    ctx.fill();
+
+    const textLeft = cardX + 10 + barW + Math.round(headlinePx * 0.48);
+    let curY = topY + headlinePx * 0.52;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    if (parts.eyebrow) {
+      ctx.font = `700 ${eyebrowPx}px "JetBrains Mono", ${sansStack}`;
+      ctx.fillStyle = accentHex;
+      ctx.fillText(parts.eyebrow, textLeft, curY);
+      curY += eyebrowPx * 1.55 + headlinePx * 0.34;
+    }
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      ctx.font = isSub
+        ? `500 ${Math.round(headlinePx * 0.6)}px ${sansStack}`
+        : `700 ${headlinePx}px ${sansStack}`;
+      ctx.fillStyle = isSub ? '#CBD5E1' : '#FFFFFF';
+      ctx.fillText(txt, textLeft, curY, contentW - (textLeft - cardX) - 14);
+      curY += isSub ? Math.round(lineGap * 0.76) : lineGap;
+    }
+  } else if (preset.titleSkin === 'tech_cyan_glow') {
+    // 显微科技 HUD 冷光：深海蓝底衬 + 四角精密光学刻度角标 + 冰青微发光字效
+    const cardX = centerX - contentW / 2;
+    ctx.fillStyle = 'rgba(6, 15, 28, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(cardX, topY, contentW, contentH, 4);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cardX, topY, contentW, contentH);
+
+    // 四角 L 型精密 HUD 瞄准角标
+    const tick = Math.max(8, Math.round(headlinePx * 0.32));
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cardX, topY + tick);
+    ctx.lineTo(cardX, topY);
+    ctx.lineTo(cardX + tick, topY);
+    ctx.moveTo(cardX + contentW - tick, topY);
+    ctx.lineTo(cardX + contentW, topY);
+    ctx.lineTo(cardX + contentW, topY + tick);
+    ctx.moveTo(cardX, topY + contentH - tick);
+    ctx.lineTo(cardX, topY + contentH);
+    ctx.lineTo(cardX + tick, topY + contentH);
+    ctx.moveTo(cardX + contentW - tick, topY + contentH);
+    ctx.lineTo(cardX + contentW, topY + contentH);
+    ctx.lineTo(cardX + contentW, topY + contentH - tick);
+    ctx.stroke();
+
+    let curY = topY + headlinePx * 0.5;
+    if (parts.eyebrow) {
+      ctx.font = `600 ${eyebrowPx}px "JetBrains Mono", ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: `[ ${parts.eyebrow} ]`, isHighlight: true }],
+        centerX,
+        curY,
+        1.4,
+        '#7DD3FC',
+        '#38BDF8',
+        0,
+        'transparent',
+        8,
+        'rgba(56, 189, 248, 0.55)',
+        0
+      );
+      curY += eyebrowPx * 1.55 + headlinePx * 0.34;
+    }
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      ctx.font = isSub
+        ? `500 ${Math.round(headlinePx * 0.58)}px ${sansStack}`
+        : `700 ${headlinePx}px ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: txt, isHighlight: false }],
+        centerX,
+        curY,
+        1.2,
+        isSub ? '#BAE6FD' : '#F0F9FF',
+        '#38BDF8',
+        0,
+        'transparent',
+        12,
+        'rgba(56, 189, 248, 0.55)',
+        0
+      );
+      curY += isSub ? Math.round(lineGap * 0.76) : lineGap;
+    }
+  } else if (preset.titleSkin === 'viral_contrast') {
+    // 短视频醒目撞色：胶囊高反差眉标 + 立体粗黑描边明黄主字
+    let curY = topY + headlinePx * 0.45;
+    if (parts.eyebrow) {
+      ctx.font = `700 ${eyebrowPx}px ${sansStack}`;
+      const ebw = ctx.measureText(parts.eyebrow).width + eyebrowPx * 1.6;
+      const ebh = eyebrowPx * 1.65;
+      ctx.fillStyle = '#090D16';
+      ctx.beginPath();
+      ctx.roundRect(centerX - ebw / 2, curY - ebh / 2, ebw, ebh, ebh / 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#FEF08A';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(parts.eyebrow, centerX, curY + 0.5);
+      curY += eyebrowPx * 1.65 + headlinePx * 0.38;
+    }
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      const fpx = isSub ? Math.round(headlinePx * 0.66) : headlinePx;
+      ctx.font = `700 ${fpx}px ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: txt, isHighlight: !isSub }],
+        centerX,
+        curY,
+        1.0,
+        '#FFFFFF',
+        '#FACC15',
+        Math.max(5, fpx * 0.17),
+        '#070A12',
+        12,
+        'rgba(0,0,0,0.75)',
+        4
+      );
+      curY += isSub ? Math.round(lineGap * 0.78) : lineGap;
+    }
+  } else if (preset.titleSkin === 'modern_white_shadow') {
+    // IMAX 纯净悬浮柔影：零底框，双层柔和光学暗影
+    let curY = topY + headlinePx * 0.45;
+    if (parts.eyebrow) {
+      ctx.font = `600 ${eyebrowPx}px "Plus Jakarta Sans", ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: parts.eyebrow, isHighlight: false }],
+        centerX,
+        curY,
+        2.0,
+        'rgba(226, 232, 240, 0.90)',
+        '#FFFFFF',
+        0,
+        'transparent',
+        10,
+        'rgba(0,0,0,0.85)',
+        2
+      );
+      curY += eyebrowPx * 1.6 + headlinePx * 0.34;
+    }
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      ctx.font = isSub
+        ? `500 ${Math.round(headlinePx * 0.6)}px ${sansStack}`
+        : `700 ${headlinePx}px ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: txt, isHighlight: false }],
+        centerX,
+        curY,
+        1.4,
+        '#FFFFFF',
+        '#FFFFFF',
+        Math.max(1.8, headlinePx * 0.06),
+        'rgba(8, 12, 20, 0.72)',
+        16,
+        'rgba(0,0,0,0.88)',
+        3
+      );
+      curY += isSub ? Math.round(lineGap * 0.76) : lineGap;
+    }
+  } else {
+    // doc_black_gold（默认：央视/BBC 曜石黑金双层卡） & clean_course_card 居中态
+    const isCourse = preset.titleSkin === 'clean_course_card';
+    const cardX = centerX - contentW / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.46)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+    const bgGrad = ctx.createLinearGradient(cardX, topY, cardX, topY + contentH);
+    bgGrad.addColorStop(0, isCourse ? 'rgba(15, 25, 38, 0.84)' : 'rgba(12, 15, 24, 0.84)');
+    bgGrad.addColorStop(1, isCourse ? 'rgba(11, 19, 30, 0.90)' : 'rgba(7, 9, 15, 0.90)');
+    ctx.fillStyle = bgGrad;
+    ctx.beginPath();
+    ctx.roundRect(cardX, topY, contentW, contentH, isCourse ? 14 : 8);
+    ctx.fill();
+    ctx.restore();
+
+    // 上下渐隐金属细丝线（两端透明羽化，中间高光）
+    const lineAccent = isCourse ? '110, 231, 183' : '245, 158, 11';
+    const ruleGrad = ctx.createLinearGradient(cardX + contentW * 0.08, 0, cardX + contentW * 0.92, 0);
+    ruleGrad.addColorStop(0, `rgba(${lineAccent}, 0)`);
+    ruleGrad.addColorStop(0.5, `rgba(${lineAccent}, 0.85)`);
+    ruleGrad.addColorStop(1, `rgba(${lineAccent}, 0)`);
+    ctx.strokeStyle = ruleGrad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cardX + contentW * 0.08, topY + 0.8);
+    ctx.lineTo(cardX + contentW * 0.92, topY + 0.8);
+    ctx.moveTo(cardX + contentW * 0.08, topY + contentH - 0.8);
+    ctx.lineTo(cardX + contentW * 0.92, topY + contentH - 0.8);
+    ctx.stroke();
+
+    let curY = topY + headlinePx * 0.5;
+    if (parts.eyebrow) {
+      ctx.font = `600 ${eyebrowPx}px "JetBrains Mono", ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: parts.eyebrow, isHighlight: true }],
+        centerX,
+        curY,
+        1.6,
+        isCourse ? '#6EE7B7' : '#FCD34D',
+        isCourse ? '#6EE7B7' : '#FCD34D',
+        0,
+        'transparent',
+        0,
+        'transparent',
+        0
+      );
+      curY += eyebrowPx * 1.55 + headlinePx * 0.34;
+    }
+    for (const ln of headlineLines) {
+      const isSub = ln.startsWith('@@SUB@@');
+      const txt = isSub ? ln.slice(7) : ln;
+      ctx.font = isSub
+        ? `500 ${Math.round(headlinePx * 0.58)}px ${sansStack}`
+        : `700 ${headlinePx}px ${sansStack}`;
+      drawTrackedStyledTokensLine(
+        ctx,
+        [{ text: txt, isHighlight: false }],
+        centerX,
+        curY,
+        1.2,
+        isSub ? '#CBD5E1' : '#F8FAFC',
+        accentHex,
+        0,
+        'transparent',
+        8,
+        'rgba(0,0,0,0.65)',
+        2
+      );
+      curY += isSub ? Math.round(lineGap * 0.76) : lineGap;
+    }
   }
 
   ctx.restore();
 }
 
 /**
- * 绘制底部动态智能断句字幕
+ * 绘制底部动态智能断句字幕（v7.2 升级：支持 4 种字体美学、4 种底衬质感、智能数字/重点词提亮、双行安全自适应折行与上下左右自由定位）
  */
 function drawSubtitleLayer(
   ctx: CanvasRenderingContext2D,
@@ -904,49 +1516,146 @@ function drawSubtitleLayer(
 
   ctx.save();
   const shortSide = Math.min(w, h);
-  // 基准字号按 1080 短边比例自适应当前画布像素尺寸
-  const scaledFontPx = Math.max(
-    14,
-    Math.round((preset.subtitleFontSizePx / 1080) * shortSide)
-  );
-  // 16:9 横屏采用标准电影底部字幕边距 (~8.5%)，避免沿用 9:16 竖屏防底部文案遮挡的 18% 高悬位置
-  const effectiveBottomPct =
-    w > h && preset.subtitleBottomPercent >= 14
-      ? 8.5
-      : preset.subtitleBottomPercent;
-  const subY = Math.round(h * (1 - effectiveBottomPct / 100));
-  const subX = w / 2;
+  const scaleRatio = shortSide / 1080;
+  const scaledFontPx = Math.max(15, Math.round((preset.subtitleFontSizePx || 42) * scaleRatio));
+  const scaledLetterSpacing = Math.max(0, (preset.subtitleLetterSpacingPx ?? 1) * scaleRatio);
+  const fontStack = resolveSubtitleFontStack(preset.fontFamily);
+  const fontWeight = preset.fontFamily === 'serif_cinema' ? 600 : 600;
 
-  ctx.font = `600 ${scaledFontPx}px "Noto Sans SC", "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  ctx.font = `${fontWeight} ${scaledFontPx}px ${fontStack}`;
 
-  // 轻微渐变底衬保证亮背景画面同样具备高可读对比度
-  const textWidth = ctx.measureText(activeCue.text).width;
-  if (preset.subtitleBgOpacity > 0.01) {
-    const padX = scaledFontPx * 0.65;
-    const padY = scaledFontPx * 0.38;
-    ctx.fillStyle = `rgba(8, 11, 18, ${preset.subtitleBgOpacity})`;
+  // 计算画布左右安全边内的最大单行字数，防止大字号或竖屏窄画布文字撞边
+  const maxSafeLineWidthPx = w * 0.88;
+  const approxCharPx = scaledFontPx + scaledLetterSpacing;
+  const pixelSafeCharCap = Math.max(8, Math.floor(maxSafeLineWidthPx / Math.max(12, approxCharPx)));
+  const effectiveCharCap = Math.min(preset.maxCharsPerSubtitleLine || 16, pixelSafeCharCap);
+  const lines = wrapSubtitleLines(activeCue.text, effectiveCharCap);
+  if (lines.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const lineGapPx = Math.round(scaledFontPx * 1.34);
+  const blockTextHeight = (lines.length - 1) * lineGapPx + scaledFontPx;
+  let widestLinePx = 0;
+  for (const ln of lines) {
+    widestLinePx = Math.max(widestLinePx, measureTrackedTextWidth(ctx, ln, scaledLetterSpacing));
+  }
+
+  // 直接忠实响应用户设定的上下与左右百分比位置（同时自动防越界保护）
+  const bottomPct = Math.max(3, Math.min(60, preset.subtitleBottomPercent ?? 16));
+  const horizPct = Math.max(15, Math.min(85, preset.subtitleHorizontalPercent ?? 50));
+  const blockCenterY = Math.round(h * (1 - bottomPct / 100)) - Math.round((lines.length - 1) * lineGapPx * 0.35);
+  const padX = Math.round(scaledFontPx * 0.72);
+  const padY = Math.round(scaledFontPx * 0.40);
+  const boxW = Math.min(w * 0.94, widestLinePx + padX * 2);
+  const boxH = blockTextHeight + padY * 2;
+  const minCenterX = boxW / 2 + w * 0.03;
+  const maxCenterX = w - boxW / 2 - w * 0.03;
+  const subX =
+    minCenterX <= maxCenterX
+      ? Math.max(minCenterX, Math.min(maxCenterX, Math.round(w * (horizPct / 100))))
+      : Math.round(w / 2);
+
+  const backdropStyle: SubtitleBackdropStyleId =
+    preset.subtitleBackdropStyle ||
+    (preset.subtitleBgOpacity > 0.05 ? 'glass_pill' : 'cinema_shadow');
+  const bgOpacity = Math.max(0, Math.min(0.92, preset.subtitleBgOpacity ?? 0.45));
+  const primaryColor = preset.subtitleTextColor || '#F8FAFC';
+  const accentColor = preset.subtitleAccentColor || '#FCD34D';
+  const enableHighlight =
+    Boolean(preset.subtitleHighlightKeywords ?? true) &&
+    accentColor.toUpperCase() !== primaryColor.toUpperCase();
+
+  // 1. 绘制对应的字幕底衬质感层
+  const boxLeft = subX - boxW / 2;
+  const boxTop = blockCenterY - boxH / 2;
+
+  if (backdropStyle === 'glass_pill' && bgOpacity > 0.02) {
+    const radius = lines.length === 1 ? Math.min(boxH / 2, scaledFontPx * 0.92) : Math.min(16, scaledFontPx * 0.48);
+    ctx.save();
+    ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.45, bgOpacity * 0.75).toFixed(2)})`;
+    ctx.shadowBlur = Math.round(scaledFontPx * 0.45);
+    ctx.shadowOffsetY = Math.max(2, Math.round(scaledFontPx * 0.08));
+    const pillGrad = ctx.createLinearGradient(0, boxTop, 0, boxTop + boxH);
+    pillGrad.addColorStop(0, `rgba(14, 19, 30, ${Math.min(0.92, bgOpacity * 0.96).toFixed(3)})`);
+    pillGrad.addColorStop(1, `rgba(7, 10, 17, ${Math.min(0.95, bgOpacity * 1.06).toFixed(3)})`);
+    ctx.fillStyle = pillGrad;
     ctx.beginPath();
-    ctx.roundRect(
-      subX - textWidth / 2 - padX,
-      subY - scaledFontPx / 2 - padY,
-      textWidth + padX * 2,
-      scaledFontPx + padY * 2,
-      6
-    );
+    ctx.roundRect(boxLeft, boxTop, boxW, boxH, radius);
     ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(Math.min(0.22, bgOpacity * 0.30)).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1, scaleRatio * 1.15);
+    ctx.beginPath();
+    ctx.roundRect(boxLeft, boxTop, boxW, boxH, radius);
+    ctx.stroke();
+  } else if (backdropStyle === 'editorial_tag' && bgOpacity > 0.02) {
+    const radius = Math.max(5, Math.round(scaledFontPx * 0.22));
+    const stripeW = Math.max(3, Math.round(scaledFontPx * 0.12));
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.40)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = `rgba(10, 14, 23, ${bgOpacity.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.roundRect(boxLeft, boxTop, boxW, boxH, radius);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.roundRect(boxLeft + 6, boxTop + 6, stripeW, boxH - 12, stripeW / 2);
+    ctx.fill();
+  } else if (backdropStyle === 'lower_vignette' && bgOpacity > 0.02) {
+    const rx = Math.max(boxW * 0.72, w * 0.34);
+    const ry = Math.max(boxH * 1.35, scaledFontPx * 2.1);
+    ctx.save();
+    ctx.translate(subX, blockCenterY);
+    ctx.scale(1, ry / rx);
+    const vigGrad = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+    vigGrad.addColorStop(0, `rgba(5, 8, 14, ${Math.min(0.85, bgOpacity * 0.95).toFixed(3)})`);
+    vigGrad.addColorStop(0.62, `rgba(5, 8, 14, ${(bgOpacity * 0.42).toFixed(3)})`);
+    vigGrad.addColorStop(1, 'rgba(5, 8, 14, 0)');
+    ctx.fillStyle = vigGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
-  if (preset.subtitleStrokeWidthPx > 0) {
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(6, 9, 15, 0.94)';
-    ctx.lineWidth = Math.max(2, (preset.subtitleStrokeWidthPx / 1080) * shortSide * 1.8);
-    ctx.strokeText(activeCue.text, subX, subY);
+  // 2. 逐行绘制高锐度描边 + 柔和电影投影 + 智能重点词高亮字面
+  const strokePx =
+    preset.subtitleStrokeWidthPx > 0
+      ? Math.max(1.6, preset.subtitleStrokeWidthPx * scaleRatio * 1.55)
+      : 0;
+  const shadowBlurPx =
+    backdropStyle === 'cinema_shadow' || bgOpacity < 0.08
+      ? Math.max(6, Math.round(scaledFontPx * 0.36))
+      : Math.max(3, Math.round(scaledFontPx * 0.18));
+  const shadowOffsetY = Math.max(1.5, Math.round(scaledFontPx * 0.06));
+  const firstLineY = blockCenterY - ((lines.length - 1) * lineGapPx) / 2;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineY = firstLineY + idx * lineGapPx;
+    const styledTokens = tokenizeSubtitleHighlights(lines[idx], enableHighlight);
+    drawTrackedStyledTokensLine(
+      ctx,
+      styledTokens,
+      subX,
+      lineY,
+      scaledLetterSpacing,
+      primaryColor,
+      accentColor,
+      strokePx,
+      'rgba(6, 9, 16, 0.92)',
+      shadowBlurPx,
+      'rgba(0, 0, 0, 0.82)',
+      shadowOffsetY
+    );
   }
 
-  ctx.fillStyle = preset.subtitleTextColor || '#FFFFFF';
-  ctx.fillText(activeCue.text, subX, subY);
   ctx.restore();
 }
 

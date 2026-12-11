@@ -78,11 +78,25 @@ export type TitleDisplayMode =
   | 'clean_none';         // ④ 纯净无标题模式
 
 export type TitleSkinId =
-  | 'doc_black_gold'      // 纪录片黑金极简
-  | 'viral_contrast'      // 爆款高对比撞色描边
-  | 'modern_white_shadow' // 现代无衬线纯白投影
-  | 'tech_cyan_glow'      // 科技冷光微发光
-  | 'clean_course_card';  // 温润教学清爽卡片
+  | 'doc_black_gold'      // 央视/BBC 曜石黑金双层眉标
+  | 'cinema_serif_gold'   // 院线人文宋刻悬浮眉标
+  | 'editorial_magazine'  // 现代深度杂志毛玻璃卡
+  | 'modern_white_shadow' // IMAX 纯净无框光学柔影
+  | 'tech_cyan_glow'      // 显微科技 HUD 冷光角标
+  | 'viral_contrast'      // 短视频高对比立体撞色
+  | 'clean_course_card';  // 温润课程清爽圆角角标
+
+export type SubtitleFontFamilyId =
+  | 'sans_modern'   // 现代人文黑体 (Noto Sans SC / Plus Jakarta Sans)
+  | 'serif_cinema'  // 院线纪实宋体 (Noto Serif SC / Source Han Serif SC)
+  | 'rounded_clean' // 温润亲和圆黑 (YouYuan / Microsoft YaHei UI / PingFang SC)
+  | 'tech_mono';    // 精密科技数字等宽混排 (JetBrains Mono + Noto Sans SC)
+
+export type SubtitleBackdropStyleId =
+  | 'glass_pill'     // 磨砂圆角胶囊（微渐变曜石底衬 + 1px 顶部柔光细边）
+  | 'cinema_shadow'  // 无底框电影悬浮柔影（双层光学柔影 + 清晰微描边）
+  | 'lower_vignette' // 底部电影羽化渐晕柔光带（零矩形硬边）
+  | 'editorial_tag'; // 现代高对比杂志签条（左侧强调色竖条）
 
 export interface TitleSubtitlePreset {
   id: string;
@@ -92,15 +106,21 @@ export interface TitleSubtitlePreset {
   titleDurationSec: number;      // 限时弹出秒数（默认 3.5 秒可调）
   titleFadeOutSec: number;       // 淡出过渡秒数（默认 0.6 秒）
   titleSkin: TitleSkinId;
-  titleScale: number;            // 标题字号缩放 (0.7 ~ 1.5)
-  titleTopOffsetPercent: number; // 标题距顶部高度百分比 (6% ~ 35%)
+  titleScale: number;            // 标题字号缩放 (0.65 ~ 1.5)
+  titleTopOffsetPercent: number; // 标题距顶部高度百分比 (6% ~ 38%)
+  titleHorizontalPercent?: number; // 标题水平位置百分比 (18% ~ 82%, 默认 50% 居中)
   subtitleEnabled: boolean;
   smartPunctuationSplit: boolean;// 自动按标点智能断短句
   maxCharsPerSubtitleLine: number;
   subtitleFontSizePx: number;    // 基准字号（按 1080p 短边自动等比缩放）
   subtitleStrokeWidthPx: number;
-  subtitleBgOpacity: number;     // 底衬黑框透明度 (0 ~ 0.85)
-  subtitleBottomPercent: number; // 纵向安全高度（距底部百分比 6% ~ 32%）
+  subtitleBgOpacity: number;     // 底衬不透明度 (0 ~ 0.88)
+  subtitleBottomPercent: number; // 纵向位置（距底部百分比 5% ~ 45%）
+  subtitleHorizontalPercent?: number; // 水平位置（20% ~ 80%, 默认 50% 居中）
+  subtitleLetterSpacingPx?: number;   // 字间距像素 (0 ~ 6, 默认 1)
+  fontFamily?: SubtitleFontFamilyId;  // 字体美学气质
+  subtitleBackdropStyle?: SubtitleBackdropStyleId; // 底衬质感风格
+  subtitleHighlightKeywords?: boolean;// 自动提亮数字、量词单位与引号重点词
   subtitleTextColor: string;
   subtitleAccentColor: string;
   isCustom?: boolean;

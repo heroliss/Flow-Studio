@@ -1,3 +1,4 @@
+import { SubtitleStyleStudioCard } from './SubtitleStyleStudioCard';
 import { FLOW_STUDIO_VERSION } from '../version';
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import {
@@ -83,6 +84,10 @@ interface SynthesizerStudioViewProps {
   preferNativeResolution?: boolean;
   onTogglePreferNativeResolution?: (prefer: boolean) => void;
   titleSubtitle: TitleSubtitlePreset;
+  titleSubtitlePresets?: TitleSubtitlePreset[];
+  onSelectTitleSubtitlePreset?: (presetId: string) => void;
+  onSaveCustomTitleSubtitlePreset?: (customName: string) => void;
+  onDeleteCustomTitleSubtitlePreset?: (presetId: string) => void;
   audioMix: AudioMixPreset;
   videoItems: VideoMediaItem[];
   narrationItems: AudioMediaItem[];
@@ -125,6 +130,10 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
   preferNativeResolution = true,
   onTogglePreferNativeResolution,
   titleSubtitle,
+  titleSubtitlePresets = [],
+  onSelectTitleSubtitlePreset,
+  onSaveCustomTitleSubtitlePreset,
+  onDeleteCustomTitleSubtitlePreset,
   audioMix,
   videoItems,
   narrationItems,
@@ -225,6 +234,8 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
   totalDurationSecRef.current = totalDurationSec;
   const audioMixRef = useRef<AudioMixPreset>(audioMix);
   audioMixRef.current = audioMix;
+  const titleSubtitleRef = useRef<TitleSubtitlePreset>(titleSubtitle);
+  titleSubtitleRef.current = titleSubtitle;
   const unmountedRef = useRef(false);
   const activeRenderJobIdRef = useRef<string | null>(null);
   const renderAbortFlagRef = useRef(false);
@@ -1373,7 +1384,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
           canvasHeight: targetH,
           totalDurationSec: activeTotal,
           project,
-          titleSubtitle,
+          titleSubtitle: titleSubtitleRef.current,
           alignmentPlans: activePlans,
           subtitles: subtitlesRef.current,
           guardrailTimedTitleSec,
@@ -1399,7 +1410,7 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
           studioSpec: {
             resolution: `${targetW}x${targetH}`,
             visualStyleId: visualStyle.id,
-            titleMode: titleSubtitle.titleMode,
+            titleMode: titleSubtitleRef.current.titleMode,
             audioMixMode: audioMix.mode,
           },
           alignmentPlans: activePlans,
@@ -2329,46 +2340,21 @@ export const SynthesizerStudioView: React.FC<SynthesizerStudioViewProps> = ({
                 />
               </div>
 
-              <div>
-                <label htmlFor="live-title-mode" className="block text-[11px] text-slate-400 mb-1">
-                  章节标题防遮挡策略
-                </label>
-                <select
-                  id="live-title-mode"
-                  value={titleSubtitle.titleMode}
-                  onChange={(e) =>
-                    onPatchTitleSubtitle({ titleMode: e.target.value as TitleDisplayMode })
-                  }
-                  className="w-full px-2 py-1.5 text-xs bg-[#0B0E14] border border-[#242C3D] rounded text-slate-200"
-                >
-                  <option value="timed_popout">限时弹出防遮挡 ({effectiveHoldSec}s淡出)</option>
-                  <option value="minimal_corner_bar">左上极简常驻栏目条</option>
-                  <option value="intro_cover_only">仅片头封面大标题</option>
-                  <option value="clean_none">纯净无标题模式</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="live-title-skin" className="block text-[11px] text-slate-400 mb-1">
-                  标题花字皮肤切换
-                </label>
-                <select
-                  id="live-title-skin"
-                  value={titleSubtitle.titleSkin}
-                  onChange={(e) =>
-                    onPatchTitleSubtitle({ titleSkin: e.target.value as TitleSkinId })
-                  }
-                  className="w-full px-2 py-1.5 text-xs bg-[#0B0E14] border border-[#242C3D] rounded text-slate-200"
-                >
-                  {(Object.keys(TITLE_SKIN_LABELS) as TitleSkinId[]).map((k) => (
-                    <option key={k} value={k}>
-                      {TITLE_SKIN_LABELS[k].name}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
           </section>
+
+          {/* 面板 1.5：v7.2 实时所见即所得「字幕与标题美学工作台」（8套精选方案 + 大小/上下左右位置/字体/底衬/重点词配色自由精调） */}
+          <SubtitleStyleStudioCard
+            activePreset={titleSubtitle}
+            allPresets={titleSubtitlePresets.length > 0 ? titleSubtitlePresets : [titleSubtitle]}
+            showSafeZoneOverlay={showSafeZoneOverlay}
+            effectiveHoldSec={effectiveHoldSec}
+            onSelectPreset={(id) => onSelectTitleSubtitlePreset?.(id)}
+            onPatchPreset={onPatchTitleSubtitle}
+            onSaveAsCustomPreset={(name) => onSaveCustomTitleSubtitlePreset?.(name)}
+            onDeleteCustomPreset={onDeleteCustomTitleSubtitlePreset}
+            onToggleSafeZone={onToggleSafeZone}
+          />
 
           {/* 面板 2：1080p 高码率双通道成片与专业母带导出舱 */}
           <section className="p-4 bg-[#12161F] border border-[#1E2533] rounded-lg flex flex-col gap-3">

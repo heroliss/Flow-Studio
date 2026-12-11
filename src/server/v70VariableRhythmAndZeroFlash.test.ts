@@ -11,7 +11,12 @@ import {
   computeAudioVideoAlignment,
   parseAndValidateProjectJson,
 } from '../engine/promptCompiler';
-import { INITIAL_PRESETS_COLLECTION } from '../data/defaultPresets';
+import { INITIAL_PRESETS_COLLECTION, TITLE_SKIN_LABELS } from '../data/defaultPresets';
+import {
+  splitChapterTitleParts,
+  tokenizeSubtitleHighlights,
+  wrapSubtitleLines,
+} from '../engine/canvasRenderer';
 import { DEFAULT_V70_HEMOSTASIS_300S_BUNDLE } from '../data/demoProjects';
 import { planChronologicalHarvestSelection } from '../engine/autoHarvestPlanner';
 import { buildUniversalChromeExtensionFiles } from '../engine/universalExtensionBuilder';
@@ -459,7 +464,7 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
     version: string;
   };
-  assert.equal(pkg.version, '7.1.1');
+  assert.equal(pkg.version, '7.2.0');
   assert.equal(FLOW_STUDIO_VERSION, pkg.version);
 
   // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
@@ -673,4 +678,63 @@ test('v7.1.0 full-lifecycle media persistence (manual upload clipId, reorder, ta
   } finally {
     fs.rmSync(tmpProjectRoot, { recursive: true, force: true });
   }
+});
+
+
+test('v7.2.0 cinema typography engine: 8 curated subtitle presets, 7 title skins, 2-tier chapter split, smart scientific keyword highlighting & balanced 9:16 wrapping', () => {
+  // 1. Verify 8 curated presets & 7 title skins
+  assert.equal(INITIAL_PRESETS_COLLECTION.titleSubtitles.length, 8);
+  assert.equal(Object.keys(TITLE_SKIN_LABELS).length, 7);
+  const presetIds = new Set(INITIAL_PRESETS_COLLECTION.titleSubtitles.map((p) => p.id));
+  for (const expectedId of [
+    'ts-timed-antimask',
+    'ts-cinema-serif',
+    'ts-tech-hud',
+    'ts-editorial-mag',
+    'ts-intro-cover-only',
+    'ts-corner-persistent',
+    'ts-clean-immersive',
+    'ts-pure-raw-clean',
+  ]) {
+    assert.ok(presetIds.has(expectedId), `Missing built-in subtitle preset ${expectedId}`);
+  }
+
+  // 2. Verify two-tier chapter eyebrow + headline split & intro cover colon split
+  const chap = splitChapterTitleParts('第一章·真皮破口与微动脉急缩', 1, false);
+  assert.equal(chap.eyebrow, 'CHAPTER 01  ·  第一章');
+  assert.equal(chap.headline, '真皮破口与微动脉急缩');
+  assert.equal(chap.subheadline, '');
+
+  const cover = splitChapterTitleParts(
+    '皮肤划破后的黄金300秒：百亿血小板、纤维蛋白结网与血管重塑工程',
+    1,
+    true
+  );
+  assert.equal(cover.headline, '皮肤划破后的黄金300秒');
+  assert.equal(cover.subheadline, '百亿血小板、纤维蛋白结网与血管重塑工程');
+
+  // 3. Verify smart number/unit/quoted-term highlight tokenization preserves 100% verbatim text
+  const line = '短短300秒内，百亿血小板筑起15微米“初级止血栓”';
+  const tokens = tokenizeSubtitleHighlights(line, true);
+  assert.equal(tokens.map((t) => t.text).join(''), line, 'Tokenizer must preserve exact text');
+  const highlighted = tokens.filter((t) => t.isHighlight).map((t) => t.text);
+  assert.ok(highlighted.includes('300秒'));
+  assert.ok(highlighted.includes('百亿'));
+  assert.ok(highlighted.includes('15微米'));
+  assert.ok(highlighted.includes('“初级止血栓”'));
+
+  // Disabled highlight returns single monochrome token
+  const mono = tokenizeSubtitleHighlights(line, false);
+  assert.equal(mono.length, 1);
+  assert.equal(mono[0].isHighlight, false);
+
+  // 4. Verify balanced 2-line comma split (<= 2*cap) & 3-line safety cap (> 2*cap) never split numbers from units
+  const wrapped2 = wrapSubtitleLines('血管破口在0.1秒内触发急缩，瞬间把失血量压低70%', 16);
+  assert.equal(wrapped2.length, 2);
+  assert.equal(wrapped2.join(''), '血管破口在0.1秒内触发急缩，瞬间把失血量压低70%');
+  assert.ok(wrapped2[0].endsWith('，'), 'Should prefer splitting cleanly right after Chinese comma');
+
+  const wrapped3 = wrapSubtitleLines('血管破口在0.1秒内触发平滑肌剧烈反射收缩，瞬间把失血流速压低70%', 16);
+  assert.equal(wrapped3.length, 3);
+  assert.equal(wrapped3.join(''), '血管破口在0.1秒内触发平滑肌剧烈反射收缩，瞬间把失血流速压低70%');
 });
