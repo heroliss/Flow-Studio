@@ -1660,50 +1660,250 @@ function drawSubtitleLayer(
 }
 
 /**
- * 绘制平台 UI 遮挡安全区辅助框（仅预览辅助，导出成片时自动隐藏）
+ * 绘制平台 UI 遮挡安全区辅助框（v7.2.1 升级：黑白金双层高反差取景框 + 画面 50% 中轴准星 + 半透明短视频/横屏 App 真实遮挡组件示意，导出成片时 100% 自动隐藏）
  */
-function drawPlatformSafeZoneOverlay(
+export function drawPlatformSafeZoneOverlay(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   aspectRatio: AspectRatioPreset
 ) {
-  const { topPercent, bottomPercent, leftPercent, rightPercent, platformHint } = aspectRatio.safeZone;
+  const { topPercent, bottomPercent, leftPercent, rightPercent } = aspectRatio.safeZone;
   const topPx = Math.round((h * topPercent) / 100);
   const bottomPx = Math.round((h * bottomPercent) / 100);
   const leftPx = Math.round((w * leftPercent) / 100);
   const rightPx = Math.round((w * rightPercent) / 100);
+  const safeW = Math.max(40, w - leftPx - rightPx);
+  const safeH = Math.max(40, h - topPx - bottomPx);
+  const shortSide = Math.min(w, h);
+  const sansStack = '"Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+  const drawLabelPill = (
+    text: string,
+    cx: number,
+    cy: number,
+    fontPx: number,
+    fgColor = '#FDE68A',
+    bgColor = 'rgba(7, 11, 20, 0.84)',
+    borderColor = 'rgba(253, 224, 71, 0.45)',
+    align: 'center' | 'left' | 'right' = 'center'
+  ) => {
+    ctx.save();
+    ctx.font = `600 ${fontPx}px ${sansStack}`;
+    const tw = ctx.measureText(text).width;
+    const pw = tw + fontPx * 1.15;
+    const ph = fontPx * 1.62;
+    const rx = align === 'center' ? cx - pw / 2 : align === 'left' ? cx : cx - pw;
+    const ry = cy - ph / 2;
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, pw, ph, ph / 2);
+    ctx.fill();
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = fgColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, rx + pw / 2, cy + 0.5);
+    ctx.restore();
+  };
 
   ctx.save();
-  // 半透斜纹警示遮挡带
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.11)';
-  // Top strip
-  ctx.fillRect(0, 0, w, topPx);
-  // Bottom strip (文案/进度条遮挡区)
-  ctx.fillRect(0, h - bottomPx, w, bottomPx);
-  // Right strip (竖屏点赞头像列遮挡区)
-  if (rightPercent >= 10) {
-    ctx.fillRect(w - rightPx, topPx, rightPx, h - topPx - bottomPx);
-  }
 
-  // 安全内框虚线
-  ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
-  ctx.lineWidth = Math.max(1.5, Math.min(w, h) * 0.002);
-  ctx.setLineDash([8, 6]);
-  ctx.strokeRect(leftPx, topPx, w - leftPx - rightPx, h - topPx - bottomPx);
+  // 1. 四周非重叠冷深灰遮罩带（保证中间安全净空区 100% 原画通透，亮黄/暖白画面也能一眼看清四边边界）
+  ctx.fillStyle = 'rgba(7, 11, 20, 0.42)';
+  // Top full-width band
+  if (topPx > 0) ctx.fillRect(0, 0, w, topPx);
+  // Bottom full-width band
+  if (bottomPx > 0) ctx.fillRect(0, h - bottomPx, w, bottomPx);
+  // Left middle band
+  if (leftPx > 0) ctx.fillRect(0, topPx, leftPx, safeH);
+  // Right middle band
+  if (rightPx > 0) ctx.fillRect(w - rightPx, topPx, rightPx, safeH);
+
+  // 2. 双层高反差安全框：底层深黑实线衬底 + 顶层亮金黄虚线 + 四角高亮 L 型取景器角标（任何背景色下四条边 100% 清晰闭合）
+  const baseLineW = Math.max(1.8, shortSide * 0.0026);
+  ctx.strokeStyle = 'rgba(5, 8, 15, 0.92)';
+  ctx.lineWidth = baseLineW + 2.2;
+  ctx.setLineDash([]);
+  ctx.strokeRect(leftPx, topPx, safeW, safeH);
+
+  ctx.strokeStyle = '#FDE047';
+  ctx.lineWidth = baseLineW;
+  ctx.setLineDash([9, 6]);
+  ctx.strokeRect(leftPx, topPx, safeW, safeH);
   ctx.setLineDash([]);
 
-  // 右上安全线外侧微型辅助说明文字（避开左上常驻栏目条，且严格限制在安全区宽度内）
-  const innerWidth = Math.max(80, w - leftPx - rightPx - 16);
-  const labelPx = Math.max(11, Math.round(Math.min(w, h) * 0.020));
-  ctx.font = `500 ${labelPx}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
-  ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'bottom';
-  const fullLabel = `安全参考区（导出自动隐藏）· ${platformHint}`;
-  const shortLabel = `安全参考区（导出隐藏）· ${aspectRatio.ratioLabel}`;
-  const chosenLabel = ctx.measureText(fullLabel).width <= innerWidth ? fullLabel : shortLabel;
-  ctx.fillText(chosenLabel, w - rightPx - 6, Math.max(labelPx + 4, topPx - 5), innerWidth);
+  // 四角 L 型高亮取景器角标
+  const cornerLen = Math.max(12, Math.round(shortSide * 0.026));
+  ctx.strokeStyle = '#FEF08A';
+  ctx.lineWidth = baseLineW + 1.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  // Top-left
+  ctx.moveTo(leftPx, topPx + cornerLen);
+  ctx.lineTo(leftPx, topPx);
+  ctx.lineTo(leftPx + cornerLen, topPx);
+  // Top-right
+  ctx.moveTo(leftPx + safeW - cornerLen, topPx);
+  ctx.lineTo(leftPx + safeW, topPx);
+  ctx.lineTo(leftPx + safeW, topPx + cornerLen);
+  // Bottom-left
+  ctx.moveTo(leftPx, topPx + safeH - cornerLen);
+  ctx.lineTo(leftPx, topPx + safeH);
+  ctx.lineTo(leftPx + cornerLen, topPx + safeH);
+  // Bottom-right
+  ctx.moveTo(leftPx + safeW - cornerLen, topPx + safeH);
+  ctx.lineTo(leftPx + safeW, topPx + safeH);
+  ctx.lineTo(leftPx + safeW, topPx + safeH - cornerLen);
+  ctx.stroke();
+
+  // 3. 画面真实 50% 水平中轴准星（消除右侧 16% 留白比左侧 5% 宽导致的视觉错觉，方便对齐居中字幕）
+  const trueCenterX = Math.round(w / 2);
+  const tickH = Math.max(6, Math.round(shortSide * 0.012));
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+  ctx.lineWidth = Math.max(1.5, baseLineW * 0.85);
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  ctx.moveTo(trueCenterX, Math.max(4, topPx - tickH));
+  ctx.lineTo(trueCenterX, topPx + tickH * 1.4);
+  ctx.moveTo(trueCenterX, h - bottomPx - tickH * 1.4);
+  ctx.lineTo(trueCenterX, Math.min(h - 4, h - bottomPx + tickH));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const tagFontPx = Math.max(11, Math.round(shortSide * 0.0185));
+  const smallFontPx = Math.max(10, Math.round(shortSide * 0.016));
+
+  // 顶部栏说明胶囊
+  if (topPx >= tagFontPx * 1.6) {
+    drawLabelPill(
+      `安全净空参考 (导出自动隐藏) · 顶部栏 ${topPercent}%`,
+      trueCenterX,
+      Math.round(topPx * 0.52),
+      tagFontPx,
+      '#FEF08A',
+      'rgba(7, 11, 20, 0.86)',
+      'rgba(253, 224, 71, 0.55)',
+      'center'
+    );
+  }
+
+  // 4. 右侧竖屏互动图标列半透明微缩示意（当 rightPercent >= 10，如 9:16 抖音/视频号/Reels/Shorts）
+  if (rightPercent >= 10 && rightPx >= 36) {
+    const iconCx = Math.round(w - rightPx / 2);
+    const colTopY = Math.round(topPx + safeH * 0.24);
+    const iconRadius = Math.max(10, Math.min(Math.round(rightPx * 0.24), Math.round(shortSide * 0.032)));
+    const stepY = Math.round(iconRadius * 2.85);
+
+    drawLabelPill(
+      `右侧图标 ${rightPercent}%`,
+      w - 6,
+      Math.max(topPx + smallFontPx * 1.2, colTopY - iconRadius * 1.9),
+      smallFontPx,
+      '#BAE6FD',
+      'rgba(8, 15, 28, 0.84)',
+      'rgba(56, 189, 248, 0.45)',
+      'right'
+    );
+
+    const mockIcons: Array<{ glyph: string; label: string; isAvatar?: boolean }> = [
+      { glyph: '+', label: '头像', isAvatar: true },
+      { glyph: '♥', label: '点赞' },
+      { glyph: '•••', label: '评论' },
+      { glyph: '★', label: '收藏' },
+      { glyph: '↗', label: '分享' },
+    ];
+
+    mockIcons.forEach((ic, idx) => {
+      const cy = colTopY + idx * stepY;
+      if (cy + iconRadius * 1.6 > h - bottomPx) return;
+
+      ctx.save();
+      ctx.fillStyle = ic.isAvatar ? 'rgba(15, 23, 42, 0.78)' : 'rgba(15, 23, 42, 0.62)';
+      ctx.strokeStyle = ic.isAvatar ? 'rgba(253, 224, 71, 0.65)' : 'rgba(226, 232, 240, 0.42)';
+      ctx.lineWidth = ic.isAvatar ? 1.6 : 1.2;
+      ctx.beginPath();
+      ctx.arc(iconCx, cy, iconRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.round(iconRadius * (ic.glyph.length > 1 ? 0.58 : 0.92))}px ${sansStack}`;
+      ctx.fillStyle = ic.isAvatar ? '#FDE047' : 'rgba(248, 250, 252, 0.78)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ic.glyph, iconCx, cy + 0.5);
+
+      ctx.font = `500 ${Math.max(9, Math.round(smallFontPx * 0.86))}px ${sansStack}`;
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
+      ctx.fillText(ic.label, iconCx, cy + iconRadius + Math.max(8, Math.round(smallFontPx * 0.68)));
+      ctx.restore();
+    });
+  }
+
+  // 5. 底部遮挡区半透明模拟组件（竖屏显示 @账号 + 简介文案骨架 + 进度条；横屏显示播放控制栏骨架）
+  if (bottomPx >= 28) {
+    const bTop = h - bottomPx;
+    const padL = Math.max(12, leftPx);
+    const availW = Math.max(120, w - padL - Math.max(12, rightPx));
+
+    if (h >= w) {
+      // 竖屏短视频底部 @账号名 + 两行文案占位条 + 底部播放进度条
+      drawLabelPill(
+        `底部账号 / 简介文案遮挡区 (${bottomPercent}%)`,
+        padL,
+        bTop + Math.min(Math.round(bottomPx * 0.20), smallFontPx * 1.35),
+        smallFontPx,
+        '#FDE68A',
+        'rgba(7, 11, 20, 0.84)',
+        'rgba(253, 224, 71, 0.45)',
+        'left'
+      );
+
+      const skelTop = bTop + Math.round(bottomPx * 0.38);
+      const barH = Math.max(6, Math.round(shortSide * 0.011));
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.26)';
+      // @Account handle skeleton
+      ctx.beginPath();
+      ctx.roundRect(padL, skelTop, Math.min(availW * 0.42, shortSide * 0.26), barH * 1.25, barH * 0.6);
+      ctx.fill();
+      // Caption line 1 & line 2 skeletons
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.18)';
+      if (skelTop + barH * 3.1 < h - 14) {
+        ctx.beginPath();
+        ctx.roundRect(padL, skelTop + barH * 2.1, Math.min(availW * 0.84, shortSide * 0.56), barH, barH * 0.5);
+        ctx.fill();
+      }
+      if (skelTop + barH * 5.0 < h - 14) {
+        ctx.beginPath();
+        ctx.roundRect(padL, skelTop + barH * 3.8, Math.min(availW * 0.60, shortSide * 0.40), barH, barH * 0.5);
+        ctx.fill();
+      }
+    } else {
+      // 横屏播放器底部进度与控制栏示意
+      drawLabelPill(
+        `底部播放器进度与控制栏遮挡区 (${bottomPercent}%) · 中轴 50%`,
+        trueCenterX,
+        bTop + Math.round(bottomPx * 0.42),
+        smallFontPx,
+        '#FDE68A',
+        'rgba(7, 11, 20, 0.84)',
+        'rgba(253, 224, 71, 0.45)',
+        'center'
+      );
+    }
+
+    // 底部模拟播放器进度细条
+    const progY = h - Math.max(8, Math.round(bottomPx * 0.10));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(padL, progY, w - padL * 2, 2.5);
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.fillRect(padL, progY, (w - padL * 2) * 0.36, 2.5);
+    ctx.beginPath();
+    ctx.arc(padL + (w - padL * 2) * 0.36, progY + 1.25, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }

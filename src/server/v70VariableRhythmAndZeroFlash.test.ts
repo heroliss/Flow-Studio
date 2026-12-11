@@ -13,6 +13,8 @@ import {
 } from '../engine/promptCompiler';
 import { INITIAL_PRESETS_COLLECTION, TITLE_SKIN_LABELS } from '../data/defaultPresets';
 import {
+  drawPlatformSafeZoneOverlay,
+  renderCompositeFrame,
   splitChapterTitleParts,
   tokenizeSubtitleHighlights,
   wrapSubtitleLines,
@@ -464,7 +466,7 @@ test('v7.0.3 single-source version sync (zero stale v6.8/v6.9.0/127.0.2.1) & per
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
     version: string;
   };
-  assert.equal(pkg.version, '7.2.0');
+  assert.equal(pkg.version, '7.2.1');
   assert.equal(FLOW_STUDIO_VERSION, pkg.version);
 
   // 1. Verify zero 127.0.2.1 typo or hardcoded stale server/header versions
@@ -737,4 +739,85 @@ test('v7.2.0 cinema typography engine: 8 curated subtitle presets, 7 title skins
   const wrapped3 = wrapSubtitleLines('血管破口在0.1秒内触发平滑肌剧烈反射收缩，瞬间把失血流速压低70%', 16);
   assert.equal(wrapped3.length, 3);
   assert.equal(wrapped3.join(''), '血管破口在0.1秒内触发平滑肌剧烈反射收缩，瞬间把失血流速压低70%');
+});
+
+
+test('v7.2.1 high-contrast dual-stroke platform safe-zone overlay renders mock UI labels in preview and auto-hides 100% during export', () => {
+  const ops: string[] = [];
+  const drawnTexts: string[] = [];
+  const mockCtx = {
+    save: () => ops.push('save'),
+    restore: () => ops.push('restore'),
+    clearRect: () => ops.push('clearRect'),
+    fillRect: () => ops.push('fillRect'),
+    strokeRect: () => ops.push('strokeRect'),
+    beginPath: () => ops.push('beginPath'),
+    closePath: () => ops.push('closePath'),
+    moveTo: () => ops.push('moveTo'),
+    lineTo: () => ops.push('lineTo'),
+    quadraticCurveTo: () => ops.push('qCurve'),
+    arc: () => ops.push('arc'),
+    ellipse: () => ops.push('ellipse'),
+    roundRect: () => ops.push('roundRect'),
+    fill: () => ops.push('fill'),
+    stroke: () => ops.push('stroke'),
+    setLineDash: () => ops.push('setLineDash'),
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    measureText: (txt: string) => ({ width: txt.length * 14 }),
+    fillText: (txt: string) => {
+      drawnTexts.push(txt);
+    },
+    strokeText: () => {},
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    miterLimit: 10,
+    globalAlpha: 1,
+    shadowColor: '',
+    shadowBlur: 0,
+    shadowOffsetY: 0,
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+  } as unknown as CanvasRenderingContext2D;
+
+  const ar916 = INITIAL_PRESETS_COLLECTION.aspectRatios.find((a) => a.id === 'ar-9-16')!;
+  drawPlatformSafeZoneOverlay(mockCtx, 1080, 1920, ar916);
+
+  // Must draw dual-layer strokeRect (dark backing + bright dashed foreground) and clear Chinese UI zone labels
+  const strokeRectCount = ops.filter((o) => o === 'strokeRect').length;
+  assert.equal(strokeRectCount, 2, 'Safe-zone box must use dual-stroke (dark backing + bright foreground) for universal contrast');
+  assert.ok(drawnTexts.some((t) => t.includes('安全净空参考')));
+  assert.ok(drawnTexts.some((t) => t.includes('右侧图标 16%')));
+  assert.ok(drawnTexts.some((t) => t.includes('底部账号 / 简介文案遮挡区 (20%)')));
+  assert.ok(drawnTexts.includes('点赞') && drawnTexts.includes('评论'));
+
+  // Verify renderCompositeFrame NEVER draws safe-zone overlay when isExporting === true even if showSafeZoneOverlay === true!
+  drawnTexts.length = 0;
+  const proj = DEFAULT_V70_HEMOSTASIS_300S_BUNDLE.project;
+  const plans = computeAudioVideoAlignment(proj.shots, [], [], 'per_shot', true);
+  renderCompositeFrame({
+    ctx: mockCtx,
+    canvasWidth: 1080,
+    canvasHeight: 1920,
+    currentTimeSec: 5.0,
+    project: proj,
+    visualStyle: INITIAL_PRESETS_COLLECTION.visualStyles[0],
+    aspectRatio: ar916,
+    titleSubtitle: INITIAL_PRESETS_COLLECTION.titleSubtitles[0],
+    alignmentPlans: plans,
+    subtitles: [],
+    showSafeZoneOverlay: true,
+    isExporting: true,
+  });
+  assert.ok(
+    !drawnTexts.some((t) => t.includes('安全净空参考')),
+    'Safe-zone overlay must be 100% hidden when isExporting is true'
+  );
 });

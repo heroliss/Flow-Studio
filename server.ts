@@ -40,9 +40,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const APP_VERSION: string = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')) as { version?: string };
-    return String(pkg.version || '7.2.0');
+    return String(pkg.version || '7.2.1');
   } catch {
-    return '7.2.0';
+    return '7.2.1';
   }
 })();
 const DISK_CACHE_DIR = path.join(os.tmpdir(), 'flow-studio-tts-cache-v3');
