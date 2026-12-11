@@ -1,0 +1,41 @@
+# Dependencies & Build Outputs
+node_modules/
+build/
+dist/
+.vite/
+coverage/
+server.js
+
+# Local Rendered Videos & Temp Buffers
+output/
+tmp_*
+*.tmp
+.tmp_ffmpeg_*
+
+# Auto-Audio Working Folder (keep guide txt, ignore bulky WAV/MP3 assets so git push stays fast)
+auto_audio/*.wav
+auto_audio/*.mp3
+auto_audio/*.m4a
+auto_audio/*.aac
+auto_audio/*.ogg
+auto_audio/*.flac
+auto_audio/_archived_used/
+!auto_audio/00_音轨自动识别说明.txt
+
+# Incremental Upgrade Patches Cache
+patches/
+*.patch
+
+# Environment & Secrets (NEVER commit API keys)
+.env*
+!.env.example
+
+# OS & Editor Metadata
+.DS_Store
+Thumbs.db
+*.log
+.playwright-cli/
+.aistudio/
+.vscode/
+.idea/
+public/assets/aistudio/

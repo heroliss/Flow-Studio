@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Flow Studio 全链路自动制片侧边栏 v6.8.0</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0B0E14;
+      color: #E2E8F0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 12px;
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .card {
+      background: #121722;
+      border: 1px solid #1F293D;
+      border-radius: 8px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card-highlight { border-color: #2563EB; background: #101829; }
+    .pause-banner {
+      display: none;
+      background: #3B2307;
+      border: 1.5px solid #F59E0B;
+      color: #FEF3C7;
+      border-radius: 7px;
+      padding: 8px 9px;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.4px;
+      line-height: 1.45;
+    }
+    .error-recovery-banner {
+      display: none;
+      background: #2D0F16;
+      border: 1.5px solid #F43F5E;
+      color: #FFE4E6;
+      border-radius: 8px;
+      padding: 9px;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.3px;
+      line-height: 1.42;
+    }
+    .err-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+      font-weight: 700;
+      color: #FDA4AF;
+    }
+    .err-code {
+      font-family: monospace;
+      font-size: 10px;
+      background: #4C0519;
+      border: 1px solid #FB7185;
+      color: #FECDD3;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .err-tip {
+      background: #1B0A10;
+      border: 1px solid #881337;
+      border-radius: 5px;
+      padding: 5px 7px;
+      color: #FDE68A;
+      font-size: 10.8px;
+    }
+    .checkpoint-bar {
+      display: none;
+      background: #0C2538;
+      border: 1px solid #0284C7;
+      border-radius: 6px;
+      padding: 6px 7px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+    }
+    h1 { font-size: 12.6px; color: #FFFFFF; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    h2 { font-size: 11.3px; color: #93C5FD; font-weight: 600; }
+    .ver { font-size: 10px; color: #34D399; background: #062C22; border: 1px solid #10B981; padding: 1px 6px; border-radius: 4px; font-family: monospace; white-space: nowrap; }
+    .muted { color: #94A3B8; font-size: 10.5px; line-height: 1.38; }
+    .row { display: flex; gap: 5px; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    button {
+      background: #1B2335;
+      color: #E2E8F0;
+      border: 1px solid #2C3A57;
+      border-radius: 6px;
+      padding: 5.5px 7px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: #26324B; }
+    button.picking { background: #B45309; border-color: #FBBF24; color: #FFF; }
+    button.recording { background: #BE123C; border-color: #FB7185; color: #FFF; }
+    button.bound { border-color: #10B981; color: #A7F3D0; background: #082F25; }
+    button.xray-btn {
+      background: #1E1B4B;
+      border: 1px solid #6366F1;
+      color: #C7D2FE;
+      width: 100%;
+      padding: 6px 8px;
+      font-size: 11px;
+    }
+    button.xray-btn:hover { background: #312E81; color: #FFF; }
+    button.primary { background: #2563EB; border-color: #3B82F6; color: #FFF; }
+    button.primary:hover { background: #1D4ED8; }
+    button.emerald-btn { background: #059669; border-color: #34D399; color: #FFF; }
+    button.emerald-btn:hover { background: #047857; }
+    button.rocket {
+      background: linear-gradient(90deg, #059669, #0284C7);
+      border: 1px solid #34D399;
+      color: #FFFFFF;
+      width: 100%;
+      padding: 8px 9px;
+      font-size: 11.6px;
+      font-weight: 700;
+    }
+    button.rocket:hover { filter: brightness(1.08); }
+    button.amber { background: #D97706; border-color: #F59E0B; color: #FFF; width: 100%; padding: 7px; font-size: 11.2px; }
+    button.test-btn { background: #172554; border-color: #3B82F6; color: #93C5FD; width: 100%; }
+    button.test-btn:hover { background: #1E3A8A; color: #FFF; }
+    button.stage-img { background: #0F766E; border-color: #14B8A6; color: #FFF; }
+    button.stage-vid { background: #1D4ED8; border-color: #60A5FA; color: #FFF; }
+    button.danger { background: #DC2626; border-color: #EF4444; color: #FFF; width: 100%; padding: 8px; font-size: 11.6px; }
+    select, textarea, input[type="number"] {
+      background: #090C12;
+      color: #F1F5F9;
+      border: 1px solid #243049;
+      border-radius: 6px;
+      padding: 4.5px 6px;
+      font-size: 11px;
+      width: 100%;
+    }
+    /* v3.2 实时页面脉搏遥测条 */
+    .telemetry-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: #0A0E17;
+      border: 1px solid #1E2B45;
+      border-radius: 6px;
+      padding: 5px 6px;
+      font-size: 10.2px;
+      font-family: monospace;
+    }
+    .tele-cell {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      padding: 2px 4px;
+      background: #111827;
+      border-radius: 4px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .tele-label { color: #64748B; }
+    .tele-val { color: #E2E8F0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+    .tele-ok { color: #34D399; }
+    .tele-warn { color: #FBBF24; }
+    .tele-err { color: #FB7185; }
+
+    /* v3.2 5阶段微步流水线指示灯 */
+    .micro-step-bar {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 3px;
+    }
+    .mstep {
+      text-align: center;
+      font-size: 9.8px;
+      padding: 3.5px 2px;
+      border-radius: 4px;
+      background: #0D121D;
+      border: 1px solid #1E293B;
+      color: #64748B;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+    }
+    .mstep.active {
+      background: #1E3A8A;
+      border-color: #60A5FA;
+      color: #FFFFFF;
+      box-shadow: 0 0 6px rgba(59,130,246,0.45);
+    }
+    .mstep.done {
+      background: #063729;
+      border-color: #10B981;
+      color: #A7F3D0;
+    }
+    .mstep.error {
+      background: #5B0E20;
+      border-color: #FB7185;
+      color: #FFE4E6;
+    }
+
+    .progress-bar { height: 6px; background: #1A2234; border-radius: 4px; overflow: hidden; }
+    .progress-fill { height: 100%; background: #38BDF8; width: 0%; transition: width 0.25s ease; }
+    .shot-list { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .shot-item {
+      padding: 5px 7px;
+      border-radius: 5px;
+      background: #0D111A;
+      border: 1px solid #1C2436;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .shot-item.active { border-color: #3B82F6; background: #151F33; }
+    .shot-item.st-done { border-left: 3px solid #10B981; }
+    .shot-item.st-failed { border-left: 3px solid #F43F5E; background: #1C1017; }
+    .shot-item.st-skipped { opacity: 0.68; }
+    .shot-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    .ing-tags { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #38BDF8; font-family: monospace; }
+    .tag-new { color: #60A5FA; font-family: monospace; font-size: 10px; white-space: nowrap; }
+    .tag-ext { color: #FBBF24; font-family: monospace; font-size: 10px; white-space: nowrap; }
+    .st-pill { font-size: 9.8px; font-family: monospace; padding: 0 4px; border-radius: 3px; white-space: nowrap; }
+    .st-pill.done { color: #34D399; background: #062C22; }
+    .st-pill.run { color: #93C5FD; background: #172554; }
+    .st-pill.fail { color: #FDA4AF; background: #4C0519; }
+    .st-pill.skip { color: #94A3B8; background: #1E293B; }
+
+    /* 黑匣子实时滚动日志抽屉 */
+    .flight-drawer {
+      background: #070A10;
+      border: 1px solid #1E293B;
+      border-radius: 6px;
+      padding: 5px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .flight-log-list {
+      display: none;
+      max-height: 125px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 10px;
+      line-height: 1.42;
+      flex-direction: column;
+      gap: 2px;
+      padding-top: 3px;
+      border-top: 1px solid #162032;
+    }
+    .flog-OK { color: #34D399; }
+    .flog-INFO { color: #93C5FD; }
+    .flog-WARN { color: #FBBF24; }
+    .flog-ERR { color: #FB7185; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div>
+    <h1>
+      <span>Flow Studio · 全链路自动制片台</span>
+      <span class="ver" id="sp-ver-badge">v6.8.0 Gemini×Win11无痕防漏枢纽</span>
+    </h1>
+  </div>
+
+  <!-- 0. 跨窗口网页锁定 + 黑匣子一键诊断包 -->
+  <div class="card card-highlight">
+    <div class="row" style="justify-content:space-between;">
+      <h2>连接网页 & 黑匣子故障遥测</h2>
+      <div class="row">
+        <button id="btn-popout-flow-win" style="padding:2px 6px;font-size:10px;color:#6EE7B7;border-color:#059669;" title="把 Google Flow 弹出到独立挂机窗口：只要不最小化该独立窗口，您在主浏览器随便切换其他标签页也绝不会打断自动跑片！">🪟 独立挂机窗</button>
+        <button id="btn-probe-now" style="padding:2px 6px;font-size:10px;color:#93C5FD;" title="立即刷新网页当前模式与画布计数">⚡ 探针</button>
+        <button id="btn-refresh-tabs" style="padding:2px 7px;font-size:10px;">↻ 刷新</button>
+      </div>
+    </div>
+    <select id="sel-target-tab"></select>
+    <div class="row" style="justify-content:space-between;">
+      <label class="row muted" style="cursor:pointer;color:#A7F3D0;">
+        <input type="checkbox" id="chk-use-cdp" checked />
+        <span>⚡ CDP 硬件级真实键鼠（需关闭网页F12）</span>
+      </label>
+    </div>
+    <div class="grid2">
+      <button id="btn-dump-xray" class="xray-btn" title="一键打包网页真实 DOM X光快照 + 全程黑匣子时间轴日志 + 最近一次错误现场断点！">
+        📦 复制黑匣子诊断包
+      </button>
+      <button id="btn-report-gemini" class="emerald-btn" style="padding:6px 7px;font-size:11px;" title="一键把当前制片进度、已完成分幕或异常摘要直接回填进 Gemini 聊天输入框，让操盘手协同调整！">
+        💬 回传状态给 Gemini
+      </button>
+    </div>
+    <p class="muted" id="tab-hint">粘贴到工作台「诊断校准舱」或发给开发者，秒级精确定位任何卡点！</p>
+  </div>
+
+  <!-- 1. 可视化点选校准 + 示教宏录制器 -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <h2>第一步：控件校准 & 示教录制（内置 Flow 原生直连）</h2>
+      <div class="row">
+        <button id="btn-clear-ing-fp" style="padding:2px 6px;font-size:10px;color:#38BDF8;" title="清空已记录的参考图指纹，重新从第1张参考图生起">清图指纹</button>
+        <button id="btn-reset-bind" style="padding:2px 6px;font-size:10px;color:#94A3B8;">重置</button>
+      </div>
+    </div>
+    <p class="muted" id="bind-status">v6.8 已启用「零DOM无痕防风控 + 内联失败卡自愈 + 乱序补跑指纹归位」「以声定画20镜独立竖屏/横屏 / 防虚拟滚动漏收 / 独立挂机专窗」，免点选即用：</p>
+    <div class="grid2">
+      <button id="btn-pick-input">🎯 点选输入框</button>
+      <button id="btn-pick-submit">🎯 点选发送键(→)</button>
+      <button id="btn-pick-plus">🎯 点选参考图[+]</button>
+      <button id="btn-pick-mode">🎯 模式胶囊(可选)</button>
+    </div>
+    <button id="btn-test-fill" class="test-btn">🧪 真实打字 & 检测发送键(→)是否亮起（零消耗必测）</button>
+
+    <div style="border-top:1px solid #1E293B;padding-top:5px;display:flex;flex-direction:column;gap:4px;">
+      <div class="row" style="justify-content:space-between;">
+        <span class="muted" style="color:#FDA4AF;font-weight:600;">🔴 示教录制（您亲自点一遍，插件 100% 原样回放）：</span>
+        <button id="btn-clear-macros" style="padding:1px 5px;font-size:10px;color:#94A3B8;">清宏</button>
+      </div>
+      <div class="row">
+        <button id="btn-rec-img" style="flex:1;">🔴 录「切图片」</button>
+        <button id="btn-rec-vid" style="flex:1;">🔴 录「切视频」</button>
+        <button id="btn-rec-ext" style="flex:1;">🔴 录「点延长」</button>
+      </div>
+      <button id="btn-stop-rec" class="recording" style="display:none;width:100%;">⏹ 完成并保存刚才录制的网页点击动作</button>
+    </div>
+  </div>
+
+  <!-- 2. 全自动策略配置 -->
+  <div class="card">
+    <h2>第二步：剧本队列与防呆策略</h2>
+    <div id="proj-title" style="font-weight:700;color:#FFF;"></div>
+    <div class="row">
+      <select id="sel-ing-mode" style="flex:1.35;">
+        <option value="auto_pick_fingerprint" selected>参考图：按生图指纹自动勾选 1~3 张 + 强关窗</option>
+        <option value="smart_pause_on_change">参考图：换章弹开[+]暂停让我选（继续自动关窗）</option>
+        <option value="skip_ing_mount">参考图：纯提示词生成（不挂载参考图）</option>
+      </select>
+      <select id="sel-aspect" style="flex:0.65;">
+        <option value="16:9">16:9 横屏</option>
+        <option value="9:16">9:16 竖屏</option>
+      </select>
+    </div>
+    <div class="row">
+      <select id="sel-extend-mode" style="flex:1.35;">
+        <option value="detail_extend" selected>延长镜：进最新视频详情→点延长（找不到即安全拦截）</option>
+        <option value="force_independent">延长镜：全部按独立新视频生成（免进详情页）</option>
+        <option value="pause_before_extend">延长镜：延长前暂停让我手动点进视频</option>
+      </select>
+      <select id="sel-lang" style="flex:0.65;">
+        <option value="en">英文指令</option>
+        <option value="zh">中文指令</option>
+      </select>
+    </div>
+    <div class="row">
+      <span class="muted" style="white-space:nowrap;">超时(秒)：</span>
+      <input type="number" id="inp-wait-sec" value="210" min="20" max="600" style="width:60px;" title="Veo 15秒视频云端渲染常需 110~175 秒，默认 210 秒上限（一出片立即推进，绝不死等；即便迟到也会后台自动自愈续接！）" />
+      <select id="sel-queue-type" style="flex:1;">
+        <option value="ingredients">视图：① 参考基准图</option>
+        <option value="shots" selected>视图：② 分镜视频队列</option>
+      </select>
+      <button id="btn-toggle-import" style="white-space:nowrap;">导入JSON</button>
+    </div>
+    <div id="import-box" style="display:none;flex-direction:column;gap:5px;margin-top:3px;">
+      <textarea id="ta-json" rows="4" placeholder="在此粘贴从 Flow Studio 导出的工程 JSON..."></textarea>
+      <button id="btn-save-json" class="primary">载入并保存该剧本</button>
+    </div>
+  </div>
+
+  <!-- 3A. 人工交互暂停横幅 -->
+  <div id="pause-banner" class="pause-banner">
+    <div id="pause-msg"></div>
+    <button id="btn-resume-step" class="amber">✔ 已处理完毕，自动关窗并继续执行！</button>
+  </div>
+
+  <!-- 3B. v3.2 四向交互式错误自愈恢复控制台（任何卡点均原地接住，绝不丢失后续队列！） -->
+  <div id="error-recovery-banner" class="error-recovery-banner">
+    <div class="err-head">
+      <span id="err-banner-title">🛑 执行被安全拦截</span>
+      <span id="err-banner-code" class="err-code">ERR_CODE</span>
+    </div>
+    <div id="err-banner-desc"></div>
+    <div id="err-banner-tip" class="err-tip"></div>
+    <button id="btn-err-already-in-extend" class="emerald-btn" style="display:none;width:100%;font-weight:700;padding:6px 8px;" title="当您已在网页详情时间轴点开「+ 添加片段 / 延长」后点此：插件不再重复找延长键、不按 Esc 关弹窗，立即填入本镜提示词并点击生成！">
+      ✍️ 我已在网页点开「延长 / +添加片段」→ 立即直接填词并发送本镜！
+    </button>
+    <div class="grid2">
+      <button id="btn-err-retry" class="primary" title="您在网页调整好后点此，原地重新执行当前条">↻ 修复后原地重试本条</button>
+      <button id="btn-err-manual-done" class="emerald-btn" title="如果您已在网页手动点了生成并看到出片，点此直接记为完成并自动跑下一条">✔ 我已手动生成→跑下一条</button>
+      <button id="btn-err-skip" title="跳过当前这一条，继续自动跑后面的分镜">⏭ 跳过本条继续后续</button>
+      <button id="btn-err-copy-blackbox" style="background:#312E81;border-color:#818CF8;color:#E0E7FF;" title="一键复制此刻的 DOM X光 + 报错现场 + 黑匣子日志">📦 复制此刻黑匣子故障包</button>
+    </div>
+  </div>
+
+  <!-- 4. 执行与全透明实时遥测舱 -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <h2>第三步：全透明实时监控与断点续跑</h2>
+      <span id="txt-counter" class="muted">1 / 18</span>
+    </div>
+
+    <!-- 实时网页脉搏遥测条 -->
+    <div class="telemetry-strip" id="telemetry-strip">
+      <div class="tele-cell"><span class="tele-label">通道</span><span class="tele-val tele-ok" id="tele-cdp">⚡CDP待命</span></div>
+      <div class="tele-cell"><span class="tele-label">模式</span><span class="tele-val" id="tele-mode">待探针检测</span></div>
+      <div class="tele-cell"><span class="tele-label">画布</span><span class="tele-val" id="tele-canvas">图:- 视:-</span></div>
+      <div class="tele-cell"><span class="tele-label">计时</span><span class="tele-val" id="tele-eta">00:00 · 待启动</span></div>
+    </div>
+
+    <!-- 5 阶段微步流水线状态灯 -->
+    <div class="micro-step-bar" id="micro-step-bar">
+      <div class="mstep" id="ms-mode_gate">1.核模式</div>
+      <div class="mstep" id="ms-prep_context">2.挂图/延长</div>
+      <div class="mstep" id="ms-fill_prompt">3.真键鼠写</div>
+      <div class="mstep" id="ms-submit_verify">4.提交验收</div>
+      <div class="mstep" id="ms-poll_render">5.等出片</div>
+    </div>
+
+    <div class="progress-bar"><div class="progress-fill" id="bar-fill"></div></div>
+    <div id="live-log" class="muted" style="color:#34D399;min-height:18px;">推荐先点上方「🧪 真实打字自检」，任何中途中断均可一键从断点续跑！</div>
+
+    <!-- 断点续跑提示条（当存在部分已完成进度或超时已出片条目时自动浮现） -->
+    <div class="checkpoint-bar" id="checkpoint-bar" style="flex-wrap:wrap;">
+      <span class="muted" id="checkpoint-txt" style="color:#BAE6FD;font-weight:600;">检测到上次断点进度</span>
+      <div class="row" style="flex-wrap:wrap;">
+        <button id="btn-requeue-fast-suspects" class="amber" style="display:none;width:auto;padding:3.5px 8px;font-size:10.4px;" title="自动将耗时 <20秒（疑似被风控退费灰卡跳过）的分镜重设为待跑并立即无痕补跑，已成功的其余分镜 100% 保留不重跑！">🔧 一键重排疑似漏镜并无痕补跑</button>
+        <button id="btn-ckpt-direct-extend" class="emerald-btn" style="display:none;padding:3.5px 7px;font-size:10.3px;" title="当您已在网页点进视频并点开「延长」输入态时点此：直接填词发送当前延长镜并自动续跑后续全队列！">✍️ 已点延长→直发本镜</button>
+        <button id="btn-mark-done-resume" class="emerald-btn" style="display:none;padding:3.5px 7px;font-size:10.3px;" title="网页该镜实际已生成完毕时点此：自动提取网页新视频指纹、将该镜记为完成并直接跑下一镜！">✔ 该镜已出片→续跑下一镜</button>
+        <button id="btn-resume-checkpoint" class="primary" style="padding:3.5px 8px;font-size:10.5px;">▶️ 从断点续跑</button>
+        <button id="btn-clear-checkpoint" style="padding:3.5px 6px;font-size:10px;color:#94A3B8;">清进度</button>
+      </div>
+    </div>
+
+    <!-- 分步硬锁双按钮 -->
+    <div class="grid2" id="stage-buttons-box">
+      <button id="btn-run-ing-only" class="stage-img" title="在网页处于目标画幅【图片】模式时点此，硬锁图片模式批量生成全部参考基准图并记指纹">
+        ① 仅跑参考图 (硬锁生图)
+      </button>
+      <button id="btn-run-vid-only" class="stage-vid" title="在网页处于目标画幅【视频·15s】模式时点此，硬锁视频模式自动挂图跑完全片分镜">
+        ② 仅跑全片视频 (硬锁视频)
+      </button>
+    </div>
+
+    <button id="btn-full-pipeline" class="rocket">🚀 一键全链路（自动切图片画幅 → 生参考基准图 → 切视频跑完全片）</button>
+
+    <div class="row">
+      <button id="btn-prev">◀ 上一条</button>
+      <button id="btn-run-single" class="primary" style="flex:1;">单步执行当前条</button>
+      <button id="btn-next">下一条 ▶</button>
+    </div>
+
+    <div class="shot-list" id="shot-list"></div>
+
+    <!-- v4.0 第四步：全自动收片 → 跨页直传工作台 → 自动对齐与合成导出闭环舱 -->
+    <div style="border-top:1px solid #1E2B45;padding-top:6px;display:flex;flex-direction:column;gap:5px;">
+      <div class="row" style="justify-content:space-between;">
+        <label class="row muted" style="cursor:pointer;color:#A7F3D0;font-weight:600;">
+          <input type="checkbox" id="chk-auto-harvest-on-finish" checked />
+          <span>全片跑完自动收片回传工作台并合成导出</span>
+        </label>
+        <label class="row muted" style="cursor:pointer;" title="勾选后在回传工作台的同时，也把每幕原始 .mp4 保存一份到电脑下载文件夹">
+          <input type="checkbox" id="chk-also-download-local" />
+          <span>存本地备份</span>
+        </label>
+      </div>
+      <div class="row">
+        <select id="sel-auto-export-mode" style="flex:1;">
+          <option value="both" selected>导出策略：秒出 WAV+SRT+JSON 三件套 + 自动合成录制高清成片视频</option>
+          <option value="pro_bundle">导出策略：极速秒出 WAV混音母带 + SRT字幕 + 工程三件套（免等待录制）</option>
+          <option value="video_only">导出策略：仅自动合成并录制下载高清成品视频</option>
+        </select>
+      </div>
+      <button id="btn-auto-harvest-studio" class="emerald-btn" style="width:100%;padding:8px 9px;font-size:11.5px;font-weight:700;" title="已跑完分镜？点此一键自动从 Google Flow 提取全部成片视频 → 跨页传回 Flow Studio 素材仓 → 自动按幕对齐音画与字幕 → 自动合成并导出成品！">
+        🎬 一键自动收片 → 回传工作台并自动合成导出成片
+      </button>
+    </div>
+
+    <!-- 黑匣子实时执行时间轴日志抽屉 -->
+    <div class="flight-drawer">
+      <div class="row" style="justify-content:space-between;">
+        <span class="muted" id="flight-log-summary" style="color:#CBD5E1;font-weight:600;">📜 实时黑匣子日志 (0 条)</span>
+        <div class="row">
+          <button id="btn-copy-logs" style="padding:1.5px 6px;font-size:9.8px;">复制日志</button>
+          <button id="btn-toggle-logs" style="padding:1.5px 6px;font-size:9.8px;">展开 ▼</button>
+        </div>
+      </div>
+      <div class="flight-log-list" id="flight-log-list"></div>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

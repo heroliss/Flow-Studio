@@ -1,0 +1,6 @@
+{
+  "name": "Flow Studio · 全场景 AI 视频制片与自动合成工作台",
+  "description": "面向 Google Flow 工作流深度优化的零聊天 API 消耗短视频制片与非线性自动合成工作台，内置六大高自由度预设矩阵、特殊制片要求引擎、半屏极速投喂器与实时侧链闪避混音合成器。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
